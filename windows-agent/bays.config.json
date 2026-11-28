@@ -70,7 +70,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_01_AGENT_TOKEN"
     },
     {
@@ -82,7 +82,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_02_AGENT_TOKEN"
     },
     {
@@ -94,7 +94,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_03_AGENT_TOKEN"
     },
     {
@@ -106,7 +106,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_04_AGENT_TOKEN"
     },
     {
@@ -118,7 +118,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_05_AGENT_TOKEN"
     },
     {
@@ -130,7 +130,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_06_AGENT_TOKEN"
     },
     {
@@ -142,7 +142,7 @@
       "gameLogDiagnosticsEnabled": false,
       "usageMonitoringEnabled": true,
       "usageMonitoringProfile": "golf_input",
-      "usageWindowPolicy": "clock_hour",
+      "usageWindowPolicy": "rolling_60",
       "agentToken": "REPLACE_WITH_SONGDO_RANGE_07_AGENT_TOKEN"
     },
     {
