@@ -3,6 +3,7 @@ import { getAgentByToken, getStoreExtensionSettings, touchAgent } from "@/lib/ag
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { claimShutdownCommand } from "@/lib/agent-commands";
 import { getAgentObserverPolicy } from "@/lib/agent-observer-protocol";
+import { agentApiBaseHint } from "@/lib/agent-api-base-url";
 
 type ActiveSessionRow = {
   id: string;
@@ -49,11 +50,12 @@ export async function GET(request: NextRequest) {
   const observerPolicy = await getAgentObserverPolicy(
     supabase,
     agent,
-    request.headers.get("x-vista-observer-protocol") === "1" ? 1 : null
+    request.headers.get("x-vista-observer-protocol") === "1" ? 1 :
+      request.headers.get("x-vista-observer-protocol") === "2" ? 2 : null
   );
   if (observerPolicy) {
     // Negotiated clients receive commands only through heartbeat.
-    return NextResponse.json({ ok: true, session: null, commands: [], observerPolicy });
+    return NextResponse.json({ ok: true, session: null, commands: [], observerPolicy, ...agentApiBaseHint() });
   }
 
   let commands: Array<{ id: string; type: "shutdown_pc"; payload: Record<string, unknown> }> = [];
@@ -92,7 +94,8 @@ export async function GET(request: NextRequest) {
         extensionMinutes: settings.extension_minutes,
         extensionPrice: settings.extension_price
       },
-      commands
+      commands,
+      ...agentApiBaseHint()
     });
   }
 
@@ -118,6 +121,7 @@ export async function GET(request: NextRequest) {
       extensionMinutes: settings.extension_minutes,
       extensionPrice: settings.extension_price
     },
-    commands
+    commands,
+    ...agentApiBaseHint()
   });
 }

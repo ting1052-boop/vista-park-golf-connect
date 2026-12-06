@@ -13,9 +13,12 @@ function createObserverTransport({ config, run, onError, now = Date.now, schedul
   let inFlight = null;
   let timer = null;
   let stopped = false;
+  let pollIntervalMs = 60_000;
 
   function validPolicy(data) {
-    return data?.observerPolicy?.protocol === 1 && data.observerPolicy.pollIntervalSeconds === 60;
+    const policy = data?.observerPolicy;
+    return policy?.protocol === 2 && Number.isInteger(policy.pollIntervalSeconds) &&
+      policy.pollIntervalSeconds >= 60 && policy.pollIntervalSeconds <= 900;
   }
 
   function arm() {
@@ -35,7 +38,11 @@ function createObserverTransport({ config, run, onError, now = Date.now, schedul
   }
 
   function observe(telemetry, events = []) {
-    const nextSignature = JSON.stringify([telemetry?.gameRunning ?? null, telemetry?.usage?.state ?? null, telemetry?.usage?.usageId ?? null]);
+    const nextSignature = JSON.stringify([
+      telemetry?.gameRunning ?? null, telemetry?.gameState ?? null,
+      telemetry?.roundStatus ?? null, telemetry?.courseId ?? null,
+      telemetry?.usage?.state ?? null, telemetry?.usage?.usageId ?? null
+    ]);
     const nextIds = new Set(events.map((event) => event.eventId ?? (event.roundId ? `${event.roundId}:${event.revision}` : null)).filter(Boolean));
     const changed = signature !== nextSignature || [...nextIds].some((id) => !eventIds.has(id));
     signature = nextSignature;
@@ -57,7 +64,7 @@ function createObserverTransport({ config, run, onError, now = Date.now, schedul
     // Register the flight before the callback can schedule work.
     inFlight = Promise.resolve().then(run).then(() => {
       failures = 0;
-      nextAt = now() + 60_000;
+      nextAt = now() + pollIntervalMs;
     }).catch((error) => {
       failures += 1;
       retryAt = now() + Math.min(30_000, 5_000 * 2 ** Math.min(failures - 1, 3));
@@ -74,12 +81,19 @@ function createObserverTransport({ config, run, onError, now = Date.now, schedul
     observe,
     isEligible: () => eligible,
     isObserver: () => observer,
-    sessionHeaders: () => eligible && now() >= negotiationAfter ? { "x-vista-observer-protocol": "1" } : {},
+    sessionHeaders: () => eligible && now() >= negotiationAfter ? { "x-vista-observer-protocol": "2" } : {},
     acceptSession(data) {
+      if (eligible && now() >= negotiationAfter && data?.session === null &&
+          data.observerPolicy && !validPolicy(data)) {
+        fallback();
+        return;
+      }
       observer = eligible && now() >= negotiationAfter && data?.session === null && validPolicy(data);
+      if (observer) pollIntervalMs = data.observerPolicy.pollIntervalSeconds * 1_000;
     },
     acceptHeartbeat(data) {
       if (observer && !validPolicy(data)) fallback();
+      else if (observer) pollIntervalMs = data.observerPolicy.pollIntervalSeconds * 1_000;
     },
     stop() { stopped = true; if (timer !== null) cancel(timer); }
   };

@@ -9,7 +9,8 @@ const { createObserverTransport } = require("./observer-transport");
 
 const songdo = { monitorOnly: true, storeId: "b2f7192b-9472-4006-a58d-ffec3afc90ce" };
 const roundCountingObserver = { monitorOnly: true, storeId: "another-store", observerTransport: true };
-const observerPolicy = { protocol: 1, pollIntervalSeconds: 60 };
+const observerPolicy = { protocol: 2, pollIntervalSeconds: 300 };
+const roundPolicy = { protocol: 2, pollIntervalSeconds: 60 };
 const confirmation = { session: null, observerPolicy };
 const healthy = { ok: true, observerPolicy };
 
@@ -60,17 +61,18 @@ test("strict Songdo boolean opt-in and exact policy/session negotiation", async 
     assert.equal(f.time.timerCount(), 0);
   }
   const f = fixture();
-  assert.deepEqual(f.transport.sessionHeaders(), { "x-vista-observer-protocol": "1" });
-  for (const data of [{}, { observerPolicy }, { ...confirmation, session: { accessSessionId: "commercial" } }, { session: null, observerPolicy: { protocol: "1", pollIntervalSeconds: 60 } }, { session: null, observerPolicy: { protocol: 1, pollIntervalSeconds: 600 } }]) {
+  assert.deepEqual(f.transport.sessionHeaders(), { "x-vista-observer-protocol": "2" });
+  for (const data of [{}, { observerPolicy }, { ...confirmation, session: { accessSessionId: "commercial" } }, { session: null, observerPolicy: { protocol: 1, pollIntervalSeconds: 60 } }, { session: null, observerPolicy: { protocol: 2, pollIntervalSeconds: 901 } }]) {
     f.transport.acceptSession(data);
     assert.equal(f.transport.isObserver(), false);
   }
+  await f.time.advance(60_000);
   f.transport.acceptSession(confirmation);
   assert.equal(f.transport.isObserver(), true);
 
   const configured = fixture({ config: roundCountingObserver });
-  assert.deepEqual(configured.transport.sessionHeaders(), { "x-vista-observer-protocol": "1" });
-  configured.transport.acceptSession(confirmation);
+  assert.deepEqual(configured.transport.sessionHeaders(), { "x-vista-observer-protocol": "2" });
+  configured.transport.acceptSession({ session: null, observerPolicy: roundPolicy });
   assert.equal(configured.transport.isObserver(), true);
 });
 
@@ -91,22 +93,22 @@ test("failed immediate send retries at backoff instead of waiting for the regula
   assert.equal(f.calls(), 3, "retry must follow the 5 second backoff");
 });
 
-test("negotiation sends first heartbeat in same flight; subsequent sends use independent 60s timer", async () => {
+test("negotiation sends first heartbeat in same flight; subsequent sends use policy interval", async () => {
   const sent = [];
   const f = fixture({ run: async (transport) => {
     if (!transport.isObserver()) { sent.push("GET"); transport.acceptSession(confirmation); }
-    sent.push(transport.isObserver() ? "POST:1" : "POST:legacy");
+    sent.push(transport.isObserver() ? "POST:2" : "POST:legacy");
     transport.acceptHeartbeat(healthy);
   } });
   await f.transport.poll();
-  assert.deepEqual(sent, ["GET", "POST:1"]);
-  await f.time.advance(59_999);
+  assert.deepEqual(sent, ["GET", "POST:2"]);
+  await f.time.advance(299_999);
   await f.transport.poll();
   assert.equal(f.calls(), 1);
   await f.time.advance(1);
-  assert.deepEqual(sent, ["GET", "POST:1", "POST:1"]);
+  assert.deepEqual(sent, ["GET", "POST:2", "POST:2"]);
   f.transport.stop();
-  await f.time.advance(60_000);
+  await f.time.advance(300_000);
   assert.equal(f.calls(), 2);
 });
 
@@ -145,26 +147,61 @@ test("meaningful detector changes debounce; timestamps and old unACKed IDs never
   assert.equal(f.calls(), 5, "new outbox ID sends even without state change");
 });
 
+test("course and lobby transitions send promptly without timestamp churn", async () => {
+  const f = fixture();
+  const lobby = { gameRunning: true, gameState: "menu", roundStatus: "not_started", usage: { state: "active", usageId: "same" } };
+  f.transport.observe(lobby);
+  f.transport.acceptSession(confirmation);
+  await f.transport.poll();
+  f.transport.observe({ ...lobby, observedAt: "new timestamp" });
+  await f.time.advance(2_000);
+  assert.equal(f.calls(), 1);
+  f.transport.observe({ ...lobby, gameState: "playing", roundStatus: "active", courseId: "course-1" });
+  await f.time.advance(500);
+  assert.equal(f.calls(), 2);
+});
+
+test("non-Songdo observer keeps 60 seconds and can accept a changed interval", async () => {
+  let response = roundPolicy;
+  const f = fixture({ config: roundCountingObserver, run: async (transport) => {
+    transport.acceptHeartbeat({ observerPolicy: response });
+  } });
+  f.transport.acceptSession({ session: null, observerPolicy: roundPolicy });
+  await f.transport.poll();
+  await f.time.advance(59_999);
+  assert.equal(f.calls(), 1);
+  await f.time.advance(1);
+  assert.equal(f.calls(), 2);
+  response = observerPolicy;
+  f.transport.observe({ gameRunning: true });
+  await f.time.advance(2_000);
+  assert.equal(f.calls(), 3);
+  await f.time.advance(299_999);
+  assert.equal(f.calls(), 3);
+  await f.time.advance(1);
+  assert.equal(f.calls(), 4);
+});
+
 test("missing policy promptly falls back, with renegotiation cooldown and no timer storm", async () => {
   const sent = [];
   const f = fixture({ run: async (transport) => {
     if (!transport.isObserver()) {
-      sent.push(transport.sessionHeaders()["x-vista-observer-protocol"] ? "GET:1" : "GET:legacy");
+      sent.push(transport.sessionHeaders()["x-vista-observer-protocol"] ? "GET:2" : "GET:legacy");
       transport.acceptSession(confirmation);
     }
-    sent.push(transport.isObserver() ? "POST:1" : "POST:legacy");
+    sent.push(transport.isObserver() ? "POST:2" : "POST:legacy");
     transport.acceptHeartbeat({ ok: true });
   } });
   await f.transport.poll();
   assert.equal(f.transport.isObserver(), false);
   await f.time.advance(0);
-  assert.deepEqual(sent, ["GET:1", "POST:1", "GET:legacy", "POST:legacy"]);
+  assert.deepEqual(sent, ["GET:2", "POST:2", "GET:legacy", "POST:legacy"]);
   assert.equal(f.time.timerCount(), 0);
   await f.time.advance(15_000);
   await f.transport.poll();
   assert.deepEqual(sent.slice(-2), ["GET:legacy", "POST:legacy"]);
   await f.time.advance(45_000);
-  assert.equal(f.transport.sessionHeaders()["x-vista-observer-protocol"], "1");
+  assert.equal(f.transport.sessionHeaders()["x-vista-observer-protocol"], "2");
 });
 
 test("single flight retains detector changes arriving during slow transport", async () => {
@@ -240,6 +277,7 @@ function mainHarness(responses, input = songdo) {
       config = { ...input, sessionSource: "server", apiBaseUrl: "https://no-network.invalid", agentToken: "test-only", agentId: "test", gameMonitoringEnabled: true, showsCustomerUi: false };
       latestGameTelemetry = { gameRunning: true, usage: { state: "active", usageId: "usage" } };
       log = () => {};
+      apiBaseSwitch = { acceptHint() {}, pollSucceeded() {}, pollFailed() {} };
       roundEventOutbox = { list: () => [{eventId: "round"}], applyServerResult: (...args) => acknowledgements.push(["round", ...args]) };
       usageWindowMonitor = { listEvents: () => [{eventId: "usage"}], applyServerResult: (...args) => acknowledgements.push(["usage", ...args]) };
       agentTransport = createObserverTransport({config, ...time, run: syncAgentTransport, onError: () => {}});
@@ -272,8 +310,8 @@ test("actual main integration: numeric protocol, 500 ACK preservation, heartbeat
   ]);
   await f.api.tick();
   assert.equal(f.requests.length, 2, "handshake immediately followed by heartbeat");
-  assert.equal(f.requests[0].headers["x-vista-observer-protocol"], "1");
-  assert.equal(f.requests[1].payload.observerProtocol, 1);
+  assert.equal(f.requests[0].headers["x-vista-observer-protocol"], "2");
+  assert.equal(f.requests[1].payload.observerProtocol, 2);
   assert.equal(f.api.observer(), true);
   assert.deepEqual(Array.from(f.acknowledgements[0][1]), ["round"]);
   assert.deepEqual(Array.from(f.acknowledgements[1][1]), ["usage"]);
@@ -325,4 +363,19 @@ test("actual main integration: policy loss immediately recovers legacy shutdown 
   assert.equal(f.requests[3].payload.commandId, "fallback-command");
   assert.equal(f.requests[4].payload.observerProtocol, undefined);
   assert.equal(f.time.timerCount(), 1, "only mocked Windows shutdown timer remains");
+});
+
+test("actual main integration: incompatible session policy retries without negotiation header", async () => {
+  const f = mainHarness([
+    { status: 200, body: { session: null, observerPolicy: { protocol: 1, pollIntervalSeconds: 60 }, commands: [] } },
+    { status: 200, body: { ok: true } },
+    { status: 200, body: { session: null, commands: [{ id: "legacy-shutdown", type: "shutdown_pc" }] } },
+    { status: 200, body: { ok: true } },
+    { status: 200, body: { ok: true } }
+  ]);
+  await f.api.tick();
+  await f.time.advance(0);
+  assert.equal(f.requests[0].headers["x-vista-observer-protocol"], "2");
+  assert.equal(f.requests[2].headers["x-vista-observer-protocol"], undefined);
+  assert.equal(f.requests[3].payload.commandId, "legacy-shutdown");
 });

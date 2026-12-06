@@ -18,6 +18,7 @@ const { createUsageWindowMonitor } = require("./usage-window-monitor");
 const { createObserverTransport } = require("./observer-transport");
 const { createRoundLedger } = require("./round-ledger");
 const { createRoundReportOutbox } = require("./round-report-outbox");
+const { createApiBaseSwitch } = require("./api-base-switch");
 
 const ROOT = __dirname; // bundled, read-only when packaged (asar)
 const BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.json");
@@ -26,7 +27,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.3";
+const VERSION = "0.10.4";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -77,6 +78,7 @@ let lastHeartbeatIssueKey = null;
 let lastHeartbeatIssueLoggedAt = 0;
 let agentTransport = null;
 let cachedSession = null;
+let apiBaseSwitch = null;
 
 app.on("second-instance", () => {
   const window = setupWindow && !setupWindow.isDestroyed() ? setupWindow : mainWindow;
@@ -298,6 +300,7 @@ async function loadServerSession() {
   const url = `${baseUrl}/api/agent/session?agentId=${encodeURIComponent(config.agentId)}`;
   const response = await fetch(url, {
     signal: AbortSignal.timeout(15_000),
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${config.agentToken}`,
       "x-vista-agent-id": config.agentId,
@@ -311,6 +314,8 @@ async function loadServerSession() {
   }
 
   const data = await response.json();
+  if (data?.ok === false) throw new Error("session response invalid");
+  if (data?.ok === true) apiBaseSwitch.acceptHint(data.apiBaseUrl);
   agentTransport.acceptSession(data);
   for (const command of Array.isArray(data.commands) ? data.commands : []) {
     await processAgentCommand(command);
@@ -813,6 +818,7 @@ async function postHeartbeat(payload) {
   const response = await fetch(`${baseUrl}/api/agent/heartbeat`, {
     method: "POST",
     signal: AbortSignal.timeout(15_000),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${config.agentToken}`,
@@ -827,6 +833,7 @@ async function postHeartbeat(payload) {
     ok: response.ok,
     status: response.status,
     observerPolicy: responseBody?.observerPolicy,
+    apiBaseUrl: response.ok && responseBody?.ok === true ? responseBody.apiBaseUrl : null,
     commands: Array.isArray(responseBody?.commands) ? responseBody.commands : [],
     gameTelemetryAccepted:
       responseBody && typeof responseBody.gameTelemetryAccepted === "boolean"
@@ -977,12 +984,14 @@ function updateAgentState(session) {
 }
 
 async function syncAgentTransport() {
+  try {
   cachedSession = agentTransport.isObserver()
     ? null
     : await loadSession({ propagateServerError: agentTransport.isEligible() });
   const payload = updateAgentState(cachedSession);
-  if (agentTransport.isObserver()) payload.observerProtocol = 1;
+  if (agentTransport.isObserver()) payload.observerProtocol = 2;
   const heartbeatResult = await postHeartbeat(payload);
+  if (heartbeatResult.ok) apiBaseSwitch.acceptHint(heartbeatResult.apiBaseUrl);
   // Event persistence can succeed even when command claiming returns HTTP 500.
   if (roundEventOutbox) {
     roundEventOutbox.applyServerResult(heartbeatResult.roundEventAckIds, heartbeatResult.roundEventRejected);
@@ -999,6 +1008,11 @@ async function syncAgentTransport() {
   agentTransport.acceptHeartbeat(heartbeatResult);
   recordHeartbeatResult(heartbeatResult);
   if (!heartbeatResult.ok && !heartbeatResult.skipped) throw new Error(`heartbeat ${heartbeatResult.status}`);
+  apiBaseSwitch.pollSucceeded();
+  } catch (error) {
+    apiBaseSwitch.pollFailed();
+    throw error;
+  }
 }
 
 async function tick() {
@@ -1231,6 +1245,14 @@ app.whenReady().then(async () => {
     setupWindow = createSetupWindow();
     return;
   }
+
+  apiBaseSwitch = createApiBaseSwitch({
+    userDataPath: USER_DATA,
+    configuredBaseUrl: config.apiBaseUrl,
+    onChange: (baseUrl) => { config.apiBaseUrl = baseUrl; },
+    onRevert: ({ restored }) => log("API base reverted after sustained poll failures", { restored })
+  });
+  config.apiBaseUrl = apiBaseSwitch.current();
 
   log("VISTA Electron Agent started", {
     agentId: config.agentId,

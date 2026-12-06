@@ -1,8 +1,7 @@
 import type { AgentDevice } from "@/lib/agent-server";
 import type { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { planShutdownClaim, QUEUED_COMMAND_COLUMNS, type QueuedCommand } from "@/lib/command-maintenance";
-
-const SHUTDOWN_COMMAND_MAX_AGE_MS = 300_000;
+import { getAgentShutdownPolicy } from "@/lib/agent-shutdown-policy";
 
 export async function claimShutdownCommand(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
@@ -10,7 +9,8 @@ export async function claimShutdownCommand(
 ) {
   const now = new Date();
   const nowIso = now.toISOString();
-  const activeCommandCutoff = new Date(now.getTime() - SHUTDOWN_COMMAND_MAX_AGE_MS).toISOString();
+  const commandMaxAgeMs = getAgentShutdownPolicy(agent.store_id).commandMaxAgeMs;
+  const activeCommandCutoff = new Date(now.getTime() - commandMaxAgeMs).toISOString();
   const controllerId = `agent:${agent.id}`;
 
   // 대기열은 거의 비어 있다. 한 번 읽어 보고 정리할 것이 있을 때만 쓴다.
@@ -26,7 +26,7 @@ export async function claimShutdownCommand(
   if (readError) throw new Error(readError.message);
   if (!rows || rows.length === 0) return [];
 
-  const plan = planShutdownClaim(rows as QueuedCommand[], now.getTime(), SHUTDOWN_COMMAND_MAX_AGE_MS);
+  const plan = planShutdownClaim(rows as QueuedCommand[], now.getTime(), commandMaxAgeMs);
 
   if (plan.recoverIds.length > 0) {
     const { error: leaseError } = await supabase

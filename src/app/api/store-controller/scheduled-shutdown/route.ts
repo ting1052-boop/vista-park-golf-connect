@@ -75,14 +75,18 @@ export async function POST(request: NextRequest) {
       (hour * 3600 + minute * 60);
     if (elapsed < 0 || elapsed > 600) return reply(403, "Outside scheduled closing window.");
     if (schedule.lastClosedOn === date) {
-      return NextResponse.json({ ok: true, alreadyClosed: true, group: body.group, date });
+      return NextResponse.json({ ok: true, alreadyClosed: true, group: body.group, date, shutdownConfirmed: false });
     }
 
     const result = await enqueueStoreClosure(supabase, SONGDO_STORE_ID, `ha_scheduled_close:${body.group}`,
       { includeEquipment: false, group: bayIds });
     if (result.blocked) return reply(409, "Active sessions prevent shutdown.");
-    const { queued, reused } = result.agentShutdown;
-    if (queued + reused === 0) return reply(503, "No eligible Agents. Retry within closing window.");
+    const { queued, reused, eligibleBayIds } = result.agentShutdown;
+    const eligible = new Set(eligibleBayIds);
+    const missing = targets.filter((bay) => !eligible.has(bay.id)).map((bay) => bay.bay_code.trim().toUpperCase());
+    if (missing.length > 0 || queued + reused !== bayIds.length) {
+      return reply(503, `Shutdown not queued for every PC: ${missing.join(", ") || "command count mismatch"}. Retry within closing window.`);
+    }
 
     // Compare the original config so a concurrent settings save is never overwritten.
     const nextConfig = { ...config, schedules: config.schedules.map((row) =>
@@ -91,7 +95,7 @@ export async function POST(request: NextRequest) {
       .update({ automation_schedule_config: nextConfig }).eq("store_id", SONGDO_STORE_ID)
       .eq("automation_schedule_config", JSON.stringify(config)).select("store_id").maybeSingle();
     if (saveError || !saved) return reply(503, "Shutdown queued; completion marker unavailable. Retry within closing window.");
-    return NextResponse.json({ ok: true, group: body.group, date, queued, reused });
+    return NextResponse.json({ ok: true, group: body.group, date, queued, reused, shutdownConfirmed: false });
   } catch {
     return reply(503, "Scheduled shutdown unavailable.");
   }

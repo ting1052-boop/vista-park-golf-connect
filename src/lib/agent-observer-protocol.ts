@@ -7,8 +7,11 @@ export async function getAgentObserverPolicy(
   agent: Pick<AgentDevice, "store_id" | "bay_id">,
   protocol: unknown
 ) {
-  if (protocol !== 1) return null;
-  if (agent.store_id === SONGDO_STORE_ID) return { protocol: 1 as const, pollIntervalSeconds: 60 };
+  if (protocol !== 1 && protocol !== 2) return null;
+  if (agent.store_id === SONGDO_STORE_ID) return {
+    protocol,
+    pollIntervalSeconds: protocol === 2 ? 300 : 60
+  };
 
   const [store, pc] = await Promise.all([
     supabase.from("stores").select("agent_monitor_only, agent_round_counting").eq("id", agent.store_id).maybeSingle(),
@@ -16,6 +19,6 @@ export async function getAgentObserverPolicy(
   ]);
   return !store.error && !pc.error && store.data?.agent_monitor_only === true &&
     store.data?.agent_round_counting === true && pc.data?.pc_type === "park"
-    ? { protocol: 1 as const, pollIntervalSeconds: 60 }
+    ? { protocol, pollIntervalSeconds: 60 }
     : null;
 }

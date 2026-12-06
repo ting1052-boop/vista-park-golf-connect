@@ -7,6 +7,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { claimShutdownCommand } from "@/lib/agent-commands";
 import { getAgentObserverPolicy } from "@/lib/agent-observer-protocol";
 import { normalizeAgentRoundReports, rawRoundReportKey, storeAgentRoundReports } from "@/lib/agent-round-reports";
+import { agentApiBaseHint } from "@/lib/agent-api-base-url";
 
 type HeartbeatBody = {
   agentId?: unknown;
@@ -194,7 +195,8 @@ export async function POST(request: NextRequest) {
     usageEventRetryable,
     roundReportAcks,
     roundReportRejected,
-    roundReportRetryable
+    roundReportRetryable,
+    ...agentApiBaseHint()
   };
 
   if (observerPolicy) {

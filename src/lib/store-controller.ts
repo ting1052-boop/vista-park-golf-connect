@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getAgentShutdownPolicy } from "@/lib/agent-shutdown-policy";
 import {
   commonAutomationScripts,
   getBayAutomationByCode,
@@ -23,9 +24,6 @@ type AgentForShutdown = {
   bay_id: string | null;
   last_seen_at: string | null;
 };
-
-const AGENT_ONLINE_THRESHOLD_MS = 120_000;
-const SHUTDOWN_COMMAND_MAX_AGE_MS = 300_000;
 
 type BayForController = {
   id: string;
@@ -299,7 +297,7 @@ export async function enqueueStoreClosure(
   if (error) throw new Error(error.message);
   if ((count ?? 0) > 0) return { blocked: true as const, activeSessionCount: count ?? 0 };
 
-  const agentShutdown = await enqueueStoreAgentShutdowns(supabase, storeId, options.group);
+  const agentShutdown = await enqueueStoreAgentShutdowns(supabase, storeId, options.group, requestedFrom);
   if (options.includeEquipment === false) {
     return {
       blocked: false as const,
@@ -329,20 +327,23 @@ async function enqueueAgentShutdownCommands(
 ) {
   if (args.bayIds.length === 0) return { queued: 0, reused: 0 };
 
-  const activeCommandCutoff = new Date(Date.now() - SHUTDOWN_COMMAND_MAX_AGE_MS).toISOString();
+  const scheduled = args.requestedFrom.startsWith("ha_scheduled_close:");
+  const activeCommandCutoff = new Date(Date.now() - getAgentShutdownPolicy(args.storeId).commandMaxAgeMs).toISOString();
   const { data: existing, error: existingError } = await supabase
     .from("store_controller_commands")
-    .select("bay_id")
+    .select("bay_id,status,payload")
     .eq("store_id", args.storeId)
     .eq("command_type", "shutdown_pc")
-    .in("status", ["pending", "processing"])
+    .in("status", scheduled ? ["pending", "processing", "succeeded"] : ["pending", "processing"])
     .gte("created_at", activeCommandCutoff)
     .in("bay_id", args.bayIds);
 
   if (existingError) throw new Error(existingError.message);
 
   const existingBayIds = new Set(
-    ((existing ?? []) as AgentForShutdown[]).map((row) => row.bay_id).filter((id): id is string => Boolean(id))
+    ((existing ?? []) as Array<AgentForShutdown & { status?: string; payload?: StoreControllerCommandPayload }>)
+      .filter((row) => row.status !== "succeeded" || row.payload?.variables?.requestedFrom === args.requestedFrom)
+      .map((row) => row.bay_id).filter((id): id is string => Boolean(id))
   );
   const newBayIds = args.bayIds.filter((bayId) => !existingBayIds.has(bayId));
 
@@ -366,6 +367,7 @@ async function enqueueAgentShutdownCommands(
 }
 
 export async function enqueueBayAgentShutdown(supabase: SupabaseClient, storeId: string, bayId: string) {
+  const onlineMaxAgeMs = getAgentShutdownPolicy(storeId).onlineMaxAgeMs;
   const { data: agents, error } = await supabase
     .from("agent_devices")
     .select("bay_id, last_seen_at")
@@ -377,7 +379,7 @@ export async function enqueueBayAgentShutdown(supabase: SupabaseClient, storeId:
 
   const agentOnline = ((agents ?? []) as AgentForShutdown[]).some((agent) => {
     const lastSeenMs = agent.last_seen_at ? new Date(agent.last_seen_at).getTime() : 0;
-    return lastSeenMs > 0 && Date.now() - lastSeenMs <= AGENT_ONLINE_THRESHOLD_MS;
+    return lastSeenMs > 0 && Date.now() - lastSeenMs <= onlineMaxAgeMs;
   });
 
   if (!agentOnline) return { queued: 0, reused: 0, agentOnline: false };
@@ -393,8 +395,10 @@ export async function enqueueBayAgentShutdown(supabase: SupabaseClient, storeId:
 export async function enqueueStoreAgentShutdowns(
   supabase: SupabaseClient,
   storeId: string,
-  group?: StoreAutomationGroup | string[]
+  group?: StoreAutomationGroup | string[],
+  requestedFrom = "admin_store_close"
 ) {
+  const onlineMaxAgeMs = getAgentShutdownPolicy(storeId).onlineMaxAgeMs;
   const { data: agents, error: agentsError } = await supabase
     .from("agent_devices")
     .select("bay_id, last_seen_at")
@@ -412,16 +416,17 @@ export async function enqueueStoreAgentShutdowns(
         .filter((agent) => {
           if (allowedBayIds && (!agent.bay_id || !allowedBayIds.has(agent.bay_id))) return false;
           const lastSeenMs = agent.last_seen_at ? new Date(agent.last_seen_at).getTime() : 0;
-          return lastSeenMs > 0 && Date.now() - lastSeenMs <= AGENT_ONLINE_THRESHOLD_MS;
+          return lastSeenMs > 0 && Date.now() - lastSeenMs <= onlineMaxAgeMs;
         })
         .map((agent) => agent.bay_id)
         .filter((id): id is string => Boolean(id))
     )
   );
 
-  return enqueueAgentShutdownCommands(supabase, {
+  const result = await enqueueAgentShutdownCommands(supabase, {
     storeId,
     bayIds,
-    requestedFrom: "admin_store_close"
+    requestedFrom
   });
+  return { ...result, eligibleBayIds: bayIds };
 }

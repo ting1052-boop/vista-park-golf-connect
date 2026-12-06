@@ -85,7 +85,8 @@ async function run(options = {}) {
       assert.deepEqual(Object.keys(args).sort(), ["group", "includeEquipment"]);
       state.queues.push(JSON.parse(JSON.stringify(args)));
       if (options.queueError) throw new Error("secret");
-      return options.result ?? { blocked: false, agentShutdown: { queued: 7, reused: 0 } };
+      return options.result ?? { blocked: false, agentShutdown: { queued: args.group.length, reused: 0,
+        eligibleBayIds: args.group } };
     } }
   }, FixedDate);
   const headers = { authorization: options.noToken ? null : `Bearer ${options.token ?? "test-store-token"}`,
@@ -135,6 +136,7 @@ for (const now of ["2026-10-16T14:19:59Z", "2026-10-16T14:30:01Z", "2026-10-16T1
 }
 const success = await run();
 assert.deepEqual(success.state.queues[0].group, ["a1", "a2", "a3", "a4", "a5", "a6", "a7"]);
+assert.equal(success.response.data.shutdownConfirmed, false, "queueing is not physical shutdown confirmation");
 const expected = structuredClone(success.before);
 expected.schedules[0].lastClosedOn = "2026-10-16";
 assert.deepEqual(success.state.updates, [{ automation_schedule_config: expected }]);
@@ -146,9 +148,72 @@ const repeat = await run({ config: closed, noQueue: true, noWrite: true });
 assert.equal(repeat.response.data.alreadyClosed, true);
 await run({ config: closed, now: "2026-10-16T01:00:00Z", status: 403, noQueue: true });
 await run({ result: { blocked: true }, status: 409, noWrite: true });
-await run({ result: { blocked: false, agentShutdown: { queued: 0, reused: 0 } }, status: 503, noWrite: true });
-await run({ result: { blocked: false, agentShutdown: { queued: 0, reused: 2 } } });
+await run({ result: { blocked: false, agentShutdown: { queued: 0, reused: 0, eligibleBayIds: [] } }, status: 503, noWrite: true });
+const partial = await run({ result: { blocked: false, agentShutdown: { queued: 6, reused: 0,
+  eligibleBayIds: ["a1", "a2", "a3", "a4", "a5", "a6"] } }, status: 503, noWrite: true });
+assert.match(partial.response.data.message, /A-07/);
+await run({ body: { group: "park" }, now: "2026-10-16T12:25:00Z",
+  result: { blocked: false, agentShutdown: { queued: 0, reused: 2, eligibleBayIds: ["p1", "p2"] } } });
 await run({ queueError: true, status: 503, noWrite: true });
 await run({ saveError: true, status: 503 });
 await run({ conflict: true, status: 503 });
+
+const shutdownPolicy = load("src/lib/agent-shutdown-policy.ts", {
+  "@/lib/automation/device-map": { SONGDO_STORE_ID }
+});
+const controller = load("src/lib/store-controller.ts", {
+  "@/lib/agent-shutdown-policy": shutdownPolicy,
+  "@/lib/automation/device-map": {}
+});
+function shutdownDb(storeId, lastSeenAges, initialCommands = []) {
+  const now = Date.now();
+  const state = { commands: [...initialCommands], reads: [], inserts: [] };
+  const bayRows = lastSeenAges.map((_, index) => ({ id: `bay-${index + 1}`, bay_code: `A-0${index + 1}` }));
+  const db = { from(table) {
+    const read = { table, filters: [] };
+    const query = {
+      select(columns) { read.columns = columns; return this; },
+      eq(key, value) { read.filters.push(["eq", key, value]); return this; },
+      in(key, value) { read.filters.push(["in", key, value]); return this; },
+      gte(key, value) { read.filters.push(["gte", key, value]); return this; },
+      not() { return this; },
+      async insert(rows) {
+        state.inserts.push(...rows);
+        state.commands.push(...rows.map((row) => ({ ...row, status: "pending", created_at: new Date(now).toISOString() })));
+        return { error: null };
+      },
+      then(resolve, reject) {
+        state.reads.push(read);
+        const source = table === "bays" ? bayRows : table === "agent_devices"
+          ? lastSeenAges.map((age, index) => ({ bay_id: bayRows[index].id,
+            last_seen_at: new Date(now - age).toISOString() })) : state.commands;
+        const data = source.filter((row) => read.filters.every(([op, key, value]) =>
+          op === "eq" ? (key === "store_id" && table !== "store_controller_commands" ? value === storeId :
+            key === "is_active" && table === "agent_devices" ? value === true : row[key] === value) :
+            op === "in" ? value.includes(row[key]) : row[key] >= value));
+        return Promise.resolve({ data, error: null }).then(resolve, reject);
+      }
+    };
+    return query;
+  } };
+  return { db, state, bayRows };
+}
+const seven = shutdownDb(SONGDO_STORE_ID, [10_000, 300_000, 600_000, 10_000, 10_000, 10_000, 660_001]);
+const group = seven.bayRows.map((bay) => bay.id);
+const first = await controller.enqueueStoreAgentShutdowns(seven.db, SONGDO_STORE_ID, group, "ha_scheduled_close:golf");
+assert.equal(first.queued, 6);
+assert.equal(first.reused, 0);
+assert.equal(first.eligibleBayIds.includes("bay-7"), false);
+assert.ok(seven.state.reads.find((read) => read.table === "store_controller_commands")?.filters
+  .some(([op, key, value]) => op === "in" && key === "status" && value.includes("succeeded")));
+seven.state.commands.forEach((command) => { command.status = "succeeded"; });
+seven.state.commands.push({ ...seven.state.commands[0], bay_id: "bay-7", status: "succeeded",
+  payload: { variables: { requestedFrom: "other_origin" } } });
+const retryDb = shutdownDb(SONGDO_STORE_ID, Array(7).fill(10_000), seven.state.commands);
+const retry = await controller.enqueueStoreAgentShutdowns(retryDb.db, SONGDO_STORE_ID, group, "ha_scheduled_close:golf");
+assert.equal(retry.reused, 6, "same scheduled result must be reused on retry");
+assert.equal(retry.queued, 1, "another origin's success must not mask a missing PC");
+const siheung = shutdownDb("siheung", [120_001]);
+const commercial = await controller.enqueueStoreAgentShutdowns(siheung.db, "siheung", ["bay-1"]);
+assert.equal(commercial.queued, 0, "commercial online cutoff is unchanged");
 console.log(`HA scheduled shutdown: ${checks} mocked route checks passed. No network or power actions.`);

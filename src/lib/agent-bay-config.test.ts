@@ -43,6 +43,8 @@ test("apartment store installs as monitor-only with the issued token", () => {
   assert.equal(policy.autoShutdownAfterEndMinutes, 0);
   assert.equal(effective.usageMonitoringEnabled, true);
   assert.equal(effective.usageMonitoringProfile, "golf_input");
+  assert.equal(effective.usageWindowPolicy, "rolling_60");
+  assert.equal(effective.observerTransport, true);
   assert.equal(effective.sessionSource, "server");
 });
 
@@ -103,6 +105,8 @@ test("label falls back to the bay code when there is no display name", () => {
   assert.equal(files["bays.config.local.json"].bays[0].gameMonitoringEnabled, true);
   assert.equal(files["bays.config.local.json"].bays[0].gameProcessNames?.[0], "ScreenGolf.exe");
   assert.equal(files["bays.config.local.json"].bays[0].usageMonitoringProfile, "park_log");
+  assert.equal(files["bays.config.local.json"].bays[0].usageWindowPolicy, "clock_hour");
+  assert.equal(files["bays.config.local.json"].bays[0].observerTransport, true);
 });
 
 test("commercial round counting only adds the counting switch", () => {

@@ -27,6 +27,7 @@ function database(rows, { loseClaim = false, failRead = false } = {}) {
       update(patch) { record.patch = patch; return this; },
       eq(key, value) { record.filters.push((row) => row[key] === value); return this; },
       in(key, values) { record.filters.push((row) => values.includes(row[key])); return this; },
+      or() { return this; },
       lt(key, value) { record.filters.push((row) => row[key] != null && row[key] < value); return this; },
       gte(key, value) { record.filters.push((row) => row[key] >= value); return this; },
       order() { return this; },
@@ -48,7 +49,9 @@ function database(rows, { loseClaim = false, failRead = false } = {}) {
   } };
 }
 
-const auth = load("src/lib/agent-server.ts", { crypto, "@/lib/game-telemetry": {} });
+const maintenance = load("src/lib/command-maintenance.ts");
+const auth = load("src/lib/agent-server.ts", { crypto, "@/lib/game-telemetry": {},
+  "@/lib/command-maintenance": maintenance });
 const device = { id: "agent-a", store_id: "store-a", bay_id: "bay-a", label: "A", is_active: true,
   pc_name: "PC", token_hash: auth.hashAgentToken("valid"), game_telemetry: { large: "x".repeat(8192) } };
 const request = (token) => ({ headers: { get: () => token ? `Bearer ${token}` : null } });
@@ -59,14 +62,20 @@ assert.equal((await auth.getAgentByToken(authDb, request("wrong"))).agent, null)
 const accepted = await auth.getAgentByToken(authDb, request("valid"));
 assert.equal(accepted.agent.store_id, "store-a");
 assert.equal(accepted.agent.bay_id, "bay-a");
-assert.equal(authDb.queries.at(-1).columns, "id, store_id, bay_id, label, is_active, pc_name");
+assert.equal(authDb.queries.at(-1).columns, "id, store_id, bay_id, label, is_active, pc_name, last_seen_at, agent_version");
 assert.equal("game_telemetry" in accepted.agent, false);
 assert.equal("token_hash" in accepted.agent, false);
 device.is_active = false;
 assert.equal((await auth.getAgentByToken(authDb, request("valid"))).agent, null, "revocation must be checked on every request");
 assert.equal((await auth.getAgentByToken(database([], { failRead: true }), request("valid"))).agent, null);
 
-const agentCommands = load("src/lib/agent-commands.ts");
+const shutdownPolicy = load("src/lib/agent-shutdown-policy.ts", {
+  "@/lib/automation/device-map": { SONGDO_STORE_ID: "songdo" }
+});
+const agentCommands = load("src/lib/agent-commands.ts", {
+  "@/lib/command-maintenance": maintenance,
+  "@/lib/agent-shutdown-policy": shutdownPolicy
+});
 function command(type, overrides = {}) {
   return { id: "command-a", store_id: "store-a", bay_id: "bay-a", command_type: type,
     status: "pending", created_at: new Date().toISOString(), attempts: 2,
@@ -77,7 +86,7 @@ for (const loseClaim of [false, true]) {
   const foreign = command("shutdown_pc", { id: "foreign", store_id: "other" });
   const db = database([row, foreign], { loseClaim });
   const result = await agentCommands.claimShutdownCommand(db, device);
-  assert.equal(db.queries.find((q) => !q.patch).columns, "id, attempts");
+  assert.equal(db.queries.find((q) => !q.patch).columns, maintenance.QUEUED_COMMAND_COLUMNS);
   assert.equal(result.length, loseClaim ? 0 : 1);
   if (!loseClaim) {
     assert.equal(result[0].payload, row.payload);
@@ -92,7 +101,8 @@ function controller(db, authorized = true) {
     "@/lib/supabase/server": { createSupabaseAdminClient: () => db },
     "@/lib/store-controller-auth": { readBearerToken: () => "token", resolveControllerAuth: async () => ({ ok: authorized, storeId: "store-a", scoped: true }) },
     "@/lib/reservation-prepare": {}, "@/lib/session-cleanup": {}, "@/lib/store-automation-schedule": {},
-    "@/lib/poll-maintenance": { runPollMaintenance: async () => null }
+    "@/lib/poll-maintenance": { runPollMaintenance: async () => null },
+    "@/lib/command-maintenance": maintenance
   });
 }
 const controllerRequest = { headers: { get: () => null }, nextUrl: { searchParams: new URLSearchParams() } };
@@ -103,7 +113,7 @@ for (const loseClaim of [false, true]) {
   const db = database([row, foreign, shutdown], { loseClaim });
   const response = await controller(db).GET(controllerRequest);
   assert.equal(response.status, 200);
-  assert.equal(db.queries.find((q) => !q.patch).columns, "id, attempts");
+  assert.equal(db.queries.find((q) => !q.patch).columns, maintenance.QUEUED_COMMAND_COLUMNS);
   assert.equal(response.data.commands.length, loseClaim ? 0 : 1);
   if (!loseClaim) {
     const delivered = response.data.commands[0];
