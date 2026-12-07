@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen } = require("electron");
+const { app, BrowserWindow, desktopCapturer, ipcMain, screen, globalShortcut } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -15,6 +15,9 @@ const { createScreenHoleDetector } = require("./screen-hole-detector");
 const { createRoundEventOutbox } = require("./round-event-outbox");
 const { resolveGolfUsageConfig, createGolfUsageMonitor, createWindowsInputReader } = require("./golf-usage-monitor");
 const { createUsageWindowMonitor } = require("./usage-window-monitor");
+const { createStandbyState } = require("./standby-state");
+const { createGolfLobbyDetector } = require("./golf-lobby-detector");
+const { pathToFileURL } = require("node:url");
 const { createObserverTransport } = require("./observer-transport");
 const { createRoundLedger } = require("./round-ledger");
 const { createRoundReportOutbox } = require("./round-report-outbox");
@@ -27,7 +30,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.4";
+const VERSION = "0.10.5";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -66,6 +69,14 @@ let gameTelemetryTimer = null;
 let screenGolfMonitor = null;
 let golfUsageMonitor = null;
 let usageWindowMonitor = null;
+let standbyState = null;
+let lobbyDetector = null;
+let standbyWindows = [];
+let standbyTimer = null;
+let inputTimer = null;
+let inputPollPending = false;
+let lastInputTick = null;
+let ud7Display = null;
 let screenHoleDetector = null;
 let roundEventOutbox = null;
 let roundLedger = null;
@@ -185,6 +196,7 @@ function loadMonitorOverrides() {
     const allowed = [
       "golfUsageMonitoringEnabled", "golfUsageProcessNames",
       "usageWindowPolicy",
+      "standbyBackgroundImage", "lobbyPixelPoints", "lobbyPixelTolerance",
       "gameTelemetryIntervalSeconds", "gameHoleDetectionEnabled", "gameCaptureSourceName",
       "gameHoleRoi", "gameHoleAllowDigitsOnlyInRoi", "gameHoleConfirmationCount",
       "gameHoleSampleWindow", "gameHoleSampleWindowSeconds", "gameHoleStaleSeconds", "gameHoleLayoutVersion"
@@ -229,6 +241,10 @@ function loadConfig() {
       ? (merged.usageMonitoringProfile || golfUsage.profile)
       : (merged.usageMonitoringEnabled === true ? merged.usageMonitoringProfile : null),
     usageWindowPolicy: merged.usageWindowPolicy === "clock_hour" ? "clock_hour" : "rolling_60",
+    standbyScreenEnabled: merged.standbyScreenEnabled === true,
+    standbyBackgroundImage: typeof merged.standbyBackgroundImage === "string" ? merged.standbyBackgroundImage : null,
+    lobbyPixelPoints: merged.lobbyPixelPoints,
+    lobbyPixelTolerance: merged.lobbyPixelTolerance,
     gameMonitoringEnabled: golfUsage.enabled || merged.gameMonitoringEnabled === true,
     roundCountingEnabled: merged.roundCountingEnabled === true,
     gameProcessNames: golfUsage.enabled ? golfUsage.processNames : Array.isArray(merged.gameProcessNames) ? merged.gameProcessNames : [],
@@ -573,7 +589,8 @@ async function collectGameTelemetry() {
       roundStatus: "unknown",
       stateSource: "process",
       confidence: "unknown",
-      reasonCode: result.reason
+      reasonCode: result.reason,
+      ...(standbyState ? { usage: usageWindowMonitor.observe({ gameRunning: true, trigger: false, healthy: true }) } : {})
     });
   }
 
@@ -583,6 +600,13 @@ async function collectGameTelemetry() {
     .map((line) => /^"((?:[^"]|"")*)"/.exec(line)?.[1]?.replace(/""/g, '"').toLowerCase())
     .filter(Boolean);
   const gameRunning = runningNames.some((name) => configuredNames.has(name));
+
+  if (standbyState) {
+    const usage = usageWindowMonitor.observe({ gameRunning: true, trigger: false, healthy: true });
+    return createGameTelemetry({ gameRunning, gameState: gameRunning ? "unknown" : "not_running",
+      roundStatus: "unknown", stateSource: "process", confidence: "low", usage,
+      detectorVersion: `songdo-standby-v1-agent-${VERSION}` });
+  }
 
   if (golfUsageMonitor) {
     const usage = await golfUsageMonitor.observe(gameRunning);
@@ -1142,6 +1166,106 @@ ipcMain.handle("select-bay", (_event, bayCode) => {
   return { ok: true };
 });
 
+function renderStandby() {
+  if (!standbyState) return;
+  const view = standbyState.view();
+  const displays = screen.getAllDisplays();
+  const gameDisplay = ud7Display ? screen.getDisplayMatching(ud7Display) : screen.getPrimaryDisplay();
+  const both = [gameDisplay, ...displays.filter((item) => item.id !== gameDisplay.id)].slice(0, 2);
+  const kind = view.escaped ? null : view.phase === "standby" ? "standby"
+    : view.phase === "countdown" ? "countdown" : view.notice ? "notice" : null;
+  const targets = kind === "notice" ? [gameDisplay] : kind ? both : [];
+  const wanted = targets.map((display) => `${kind}:${display.id}`);
+  for (const item of standbyWindows.filter((item) => !wanted.includes(item.key))) item.window.destroy();
+  standbyWindows = standbyWindows.filter((item) => wanted.includes(item.key) && !item.window.isDestroyed());
+  for (const display of targets) {
+    const key = `${kind}:${display.id}`;
+    let item = standbyWindows.find((entry) => entry.key === key);
+    if (!item) {
+      const b = display.bounds;
+      const bounds = kind === "notice" ? { x: b.x + Math.round(b.width * .1), y: b.y + Math.round(b.height * .08),
+        width: Math.round(b.width * .8), height: Math.min(250, Math.round(b.height * .35)) } : b;
+      const window = new BrowserWindow({ ...bounds, frame: false, show: false, skipTaskbar: true,
+        alwaysOnTop: true, fullscreenable: kind !== "notice", resizable: false, movable: false,
+        transparent: kind === "countdown", focusable: kind !== "countdown",
+        webPreferences: { preload: path.join(ROOT, "standby-preload.js"), contextIsolation: true, nodeIntegration: false } });
+      window.setAlwaysOnTop(true, "screen-saver");
+      if (kind === "countdown") window.setIgnoreMouseEvents(true, { forward: true });
+      window.webContents.on("did-finish-load", () => {
+        if (!window.isDestroyed()) {
+          window.showInactive();
+          if (kind === "standby") window.focus();
+          renderStandby();
+        }
+      });
+      void window.loadFile(path.join(ROOT, "screens", "standby.html"));
+      item = { key, window };
+      standbyWindows.push(item);
+    }
+    if (!item.window.webContents.isLoading()) {
+      const imagePath = config.standbyBackgroundImage;
+      const imageUrl = imagePath && fs.existsSync(imagePath) ? pathToFileURL(imagePath).href : null;
+      item.window.webContents.send("standby-state", { phase: view.phase, kind,
+        countdownSeconds: view.countdownSeconds, imageUrl });
+    }
+  }
+}
+
+ipcMain.on?.("standby-input", (event) => {
+  if (!standbyState || !standbyWindows.some((item) => item.window.webContents === event.sender)) return;
+  const prior = standbyState.view().phase;
+  standbyState.input();
+  renderStandby();
+  if (prior === "standby") {
+    void lobbyDetector?.focusGame();
+    void refreshGameTelemetry();
+  }
+});
+ipcMain.on?.("standby-dismiss", (event) => {
+  if (!standbyState || !standbyWindows.some((item) => item.window.webContents === event.sender)) return;
+  standbyState.dismissNotice(); renderStandby();
+});
+
+async function startStandby() {
+  if (standbyTimer) clearInterval(standbyTimer);
+  if (inputTimer) clearInterval(inputTimer);
+  standbyState = createStandbyState({ usage: usageWindowMonitor });
+  try {
+    lobbyDetector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
+      userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance,
+      onDiagnostic: writeGameDiagnostic });
+  } catch (error) { log("Lobby detector unavailable", { error: error.message }); }
+  globalShortcut.register("Control+Alt+Shift+F12", () => {
+    standbyState.escape(); renderStandby(); log("Standby operator escape activated");
+  });
+  const inputReader = createWindowsInputReader({ helperSourcePath: path.join(ROOT, "golf-input-snapshot.ps1"), userDataPath: USER_DATA });
+  inputTimer = setInterval(async () => {
+    standbyState.clock();
+    if (inputPollPending) { renderStandby(); return; }
+    inputPollPending = true;
+    try {
+    const snap = await inputReader();
+    if (snap && Number.isSafeInteger(snap.inputTick)) {
+      if (standbyState.view().phase === "countdown" && lastInputTick !== null && snap.inputTick !== lastInputTick) standbyState.input();
+      lastInputTick = snap.inputTick;
+    }
+    renderStandby();
+    } finally { inputPollPending = false; }
+  }, 1000);
+  const sample = async () => {
+    const result = lobbyDetector ? await lobbyDetector.sample() : { lobby: null, display: null };
+    if (result.display) ud7Display = result.display;
+    const previous = standbyState.view().phase;
+    standbyState.tick(result.lobby);
+    if (previous !== standbyState.view().phase) {
+      void refreshGameTelemetry();
+    }
+    renderStandby();
+  };
+  await sample();
+  standbyTimer = setInterval(() => { void sample(); }, 30_000);
+}
+
 async function startAgentLoop() {
   agentTransport?.stop();
   cachedSession = null;
@@ -1154,10 +1278,11 @@ async function startAgentLoop() {
         durationMs: 60 * 60_000,
         windowPolicy: config.usageWindowPolicy,
         timezoneOffsetMinutes: 9 * 60,
-        agentVersion: VERSION
+        agentVersion: VERSION,
+        keepActiveAfterEnd: config.standbyScreenEnabled
       })
     : null;
-  if (config.usageMonitoringProfile === "golf_input") {
+  if (config.usageMonitoringProfile === "golf_input" && !config.standbyScreenEnabled) {
     try {
       golfUsageMonitor = createGolfUsageMonitor({
         processNames: config.gameProcessNames,
@@ -1217,6 +1342,7 @@ async function startAgentLoop() {
       })
     : null;
   await startGameLogDiagnostics();
+  if (config.standbyScreenEnabled && usageWindowMonitor) await startStandby();
   await tick();
   void refreshGameTelemetry();
   if (gameTelemetryTimer) clearInterval(gameTelemetryTimer);
@@ -1273,6 +1399,9 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  globalShortcut?.unregisterAll();
+  if (standbyTimer) clearInterval(standbyTimer);
+  if (inputTimer) clearInterval(inputTimer);
   agentTransport?.stop();
   if (pollTimer) clearInterval(pollTimer);
   if (gameLogProbeTimer) clearInterval(gameLogProbeTimer);

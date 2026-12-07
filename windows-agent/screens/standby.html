@@ -1,0 +1,33 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;color:#fff;font-family:"Malgun Gothic",sans-serif}
+body{background:radial-gradient(circle at 50% 38%,#273248,#080c17 75%);display:grid;place-items:center}
+/* Approved 2026-12-07: owner's background image dimmed to about 45% brightness, message below the logo. */
+body.image{background-image:linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,.55)),var(--bg);background-size:cover;background-position:center;place-items:end center;padding-bottom:22vh;box-sizing:border-box}
+#message{max-width:88vw;text-align:center;text-shadow:0 2px 12px rgba(0,0,0,.7);transition:transform 90s ease-in-out}
+#label{font-size:clamp(32px,4.2vw,80px);font-weight:800;letter-spacing:-.02em}
+#label b{color:#ffd54a}
+#sub,#hint{display:none}
+body.image #sub,body.plain #sub{display:block;margin-top:1.2vw;font-size:clamp(18px,1.9vw,36px);opacity:.9}
+body.image #hint,body.plain #hint{display:inline-block;margin-top:2vw;padding:.8vw 2.4vw;border:2px solid rgba(255,255,255,.8);border-radius:999px;font-size:clamp(16px,1.6vw,30px);animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+body.notice{background:rgba(8,12,23,.88)}body.notice #label{font-size:clamp(25px,2.5vw,46px);font-weight:700}
+body.countdown{background:transparent;align-items:start;padding-top:8vh;box-sizing:border-box}body.countdown #message{background:rgba(8,12,23,.80);padding:25px 45px;border-radius:20px}body.countdown #label{font-size:clamp(26px,3vw,50px);font-weight:700}
+button{display:none;margin:32px auto 0;padding:14px 42px;border:0;border-radius:12px;background:#fff;color:#111;font-size:28px;cursor:pointer}
+body.notice button{display:block}
+</style></head><body><main id="message"><div id="label"></div><div id="sub">마우스 · 키보드 · 화면 터치 모두 가능합니다</div><div id="hint">클릭하여 시작</div><button id="confirm">확인</button></main>
+<script>
+const label=document.getElementById('label');const body=document.body;const message=document.getElementById('message');
+let mode='';
+window.standbyAgent.onState(({phase,kind,countdownSeconds,imageUrl})=>{
+ mode=kind; body.className=kind==='notice'?'notice':kind==='countdown'?'countdown':(kind==='standby'?(imageUrl?'image':'plain'):'');
+ if(kind==='standby'&&imageUrl)body.style.setProperty('--bg',`url(${JSON.stringify(imageUrl)})`);
+ if(kind==='standby')label.innerHTML='화면을 클릭하면 <b>60분</b> 이용이 시작됩니다';
+ else label.textContent=kind==='notice'?'이용 시간 60분이 지났습니다. 기다리는 분이 있으면 양보해 주세요':`이용이 종료됩니다 ${countdownSeconds}초`;
+});
+function input(){if(mode==='standby')window.standbyAgent.input()}
+body.addEventListener('pointerdown',input);window.addEventListener('keydown',input);
+document.getElementById('confirm').addEventListener('click',e=>{e.stopPropagation();window.standbyAgent.dismiss()});
+// Projector image retention: nudge the message every 3 minutes.
+setInterval(()=>{if(mode==='standby'){const x=(Math.random()-.5)*110,y=(Math.random()-.5)*75;message.style.transform=`translate(${x}px,${y}px)`}},180000);
+</script></body></html>

@@ -19,6 +19,7 @@ function createUsageWindowMonitor(options) {
   const createId = options.createId || randomUUID;
   const agentVersion = String(options.agentVersion || "unknown");
   const maxPending = Math.max(20, Number(options.maxPending || 500));
+  const keepActiveAfterEnd = options.keepActiveAfterEnd === true;
   let state = { version: 2, bayCode, windowPolicy, active: null, pending: [], rejected: [] };
   let loadFailed = false;
 
@@ -111,7 +112,8 @@ function createUsageWindowMonitor(options) {
         startedAt: state.active?.startedAt ?? null,
         endsAt: state.active?.endsAt ?? null,
         observedAt,
-        lastInputAt: state.active?.lastInputAt ?? null
+        lastInputAt: state.active?.lastInputAt ?? null,
+        overtime: state.active ? Date.parse(observedAt) >= Date.parse(state.active.endsAt) : false
       };
     }
     if (!state.active) {
@@ -124,10 +126,12 @@ function createUsageWindowMonitor(options) {
         startedAt: null,
         endsAt: null,
         observedAt,
-        lastInputAt: null
+        lastInputAt: null,
+        overtime: false
       };
     }
-    return { state: "active", windowPolicy, ...state.active, observedAt };
+    return { state: "active", windowPolicy, ...state.active, observedAt,
+      overtime: Date.parse(observedAt) >= Date.parse(state.active.endsAt) };
   }
 
   function observe(args) {
@@ -136,7 +140,7 @@ function createUsageWindowMonitor(options) {
     if (loadFailed) return snapshot(observedAt, false, args.gameRunning ?? null);
 
     let changed = false;
-    if (state.active && observedMs >= Date.parse(state.active.endsAt)) {
+    if (!keepActiveAfterEnd && state.active && observedMs >= Date.parse(state.active.endsAt)) {
       changed = endActive("duration_elapsed", state.active.endsAt) || changed;
     }
     if (args.gameRunning === false) {
@@ -184,7 +188,14 @@ function createUsageWindowMonitor(options) {
   }
 
   load();
-  return { observe, listEvents, applyServerResult, pendingCount: () => state.pending.length };
+  function end(reason = "lobby_idle") {
+    if (loadFailed) return false;
+    const changed = endActive(reason, new Date(now()).toISOString());
+    if (changed) persist();
+    return changed;
+  }
+  return { observe, end, active: () => state.active && { ...state.active },
+    listEvents, applyServerResult, pendingCount: () => state.pending.length };
 }
 
 module.exports = { createUsageWindowMonitor };
