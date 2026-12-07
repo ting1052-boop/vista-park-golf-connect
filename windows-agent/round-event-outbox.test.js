@@ -34,3 +34,35 @@ test("another bay never inherits pending events", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("corrupt outbox is quarantined and new events persist atomically", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vista-outbox-corrupt-"));
+  const filePath = path.join(dir, "outbox.json");
+  const diagnostics = [];
+  try {
+    fs.writeFileSync(filePath, "{broken", "utf8");
+    const outbox = createRoundEventOutbox({ filePath, bayCode: "A-02",
+      onDiagnostic: (event) => diagnostics.push(event) });
+    assert.equal(outbox.pendingCount(), 0);
+    assert.equal(diagnostics.length, 1);
+    assert.equal(fs.readdirSync(dir).filter((name) => name.startsWith("outbox.json.corrupt-")).length, 1);
+    const originalRename = fs.renameSync;
+    let sawAtomicRename = false;
+    fs.renameSync = (source, destination) => {
+      if (destination === filePath) {
+        sawAtomicRename = true;
+        assert.match(source, /\.tmp$/);
+        assert.equal(fs.existsSync(source), true);
+        assert.equal(fs.existsSync(destination), false);
+        assert.equal(JSON.parse(fs.readFileSync(source, "utf8")).pending[0].eventId, "one");
+      }
+      return originalRename(source, destination);
+    };
+    try { assert.equal(outbox.enqueue({ eventId: "one", roundId: "r1" }), true); }
+    finally { fs.renameSync = originalRename; }
+    assert.equal(sawAtomicRename, true);
+    assert.equal(createRoundEventOutbox({ filePath, bayCode: "A-02" }).pendingCount(), 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

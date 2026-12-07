@@ -1,36 +1,53 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 
 function createRoundEventOutbox(options) {
   const filePath = options.filePath;
   const bayCode = options.bayCode;
   const maxPending = Math.max(20, Number(options.maxPending ?? 500));
+  const onDiagnostic = typeof options.onDiagnostic === "function" ? options.onDiagnostic : () => {};
   let state = { version: 1, bayCode, pending: [], rejected: [] };
-  let loadFailed = false;
+
+  function quarantine(error) {
+    const backup = `${filePath}.corrupt-${Date.now()}-${randomUUID()}`;
+    fs.renameSync(filePath, backup);
+    const prefix = `${path.basename(filePath)}.corrupt-`;
+    try {
+      const backups = fs.readdirSync(path.dirname(filePath)).filter((name) => name.startsWith(prefix)).sort();
+      for (const name of backups.slice(0, -3)) fs.unlinkSync(path.join(path.dirname(filePath), name));
+    } catch { /* keep the quarantined state even if pruning fails */ }
+    try { onDiagnostic({ event: "round_event_outbox_quarantined", filePath: backup, error: error.message }); } catch { /* diagnostics cannot block recovery */ }
+  }
 
   function load() {
     if (!fs.existsSync(filePath)) return;
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if (parsed?.version === 1 && parsed?.bayCode === bayCode && Array.isArray(parsed.pending)) {
-        state = { version: 1, bayCode, pending: parsed.pending.slice(-maxPending), rejected: Array.isArray(parsed.rejected) ? parsed.rejected.slice(-100) : [] };
+      if (parsed?.version !== 1 || parsed?.bayCode !== bayCode || !Array.isArray(parsed.pending)) {
+        throw new Error("invalid_round_event_outbox_state");
       }
-    } catch {
-      // A corrupt outbox is never silently overwritten.
-      loadFailed = true;
+      state = { version: 1, bayCode, pending: parsed.pending.slice(-maxPending), rejected: Array.isArray(parsed.rejected) ? parsed.rejected.slice(-100) : [] };
+    } catch (error) {
+      quarantine(error);
     }
   }
 
   function persist() {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tempPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tempPath, JSON.stringify(state, null, 2), "utf8");
+    const fd = fs.openSync(tempPath, "w");
+    try {
+      fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tempPath, filePath);
   }
 
   function enqueue(event) {
-    if (loadFailed) throw new Error("round_event_outbox_corrupt");
     if (!event?.eventId || state.pending.some((item) => item.eventId === event.eventId)) return false;
     if (state.pending.length >= maxPending) throw new Error("round_event_outbox_full");
     const next = { ...event };

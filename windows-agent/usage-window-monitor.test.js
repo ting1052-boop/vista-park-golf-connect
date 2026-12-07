@@ -124,5 +124,41 @@ assert.equal(unhealthy.observe({
   confidence: "medium"
 }).state, "unknown", "감지 실패를 이용 시작으로 바꾸지 않는다");
 
+const corruptFile = path.join(root, "corrupt.json");
+const diagnostics = [];
+let recovered;
+for (let attempt = 0; attempt < 4; attempt++) {
+  fs.writeFileSync(corruptFile, attempt === 1 ? JSON.stringify({ version: 2, pending: [] }) : "{broken", "utf8");
+  recovered = createUsageWindowMonitor({ ...options, filePath: corruptFile, createId: createIds(),
+    onDiagnostic: (event) => diagnostics.push(event) });
+  assert.equal(recovered.observe({ gameRunning: true, healthy: true, trigger: false }).state, "awaiting_input");
+}
+const backups = fs.readdirSync(root).filter((name) => name.startsWith("corrupt.json.corrupt-"));
+assert.equal(backups.length, 3, "keep only three quarantined files");
+assert.equal(diagnostics.length, 4, "report each recovery exactly once");
+assert.ok(backups.every((name) => fs.readFileSync(path.join(root, name), "utf8").length > 0));
+
+const originalRename = fs.renameSync;
+let sawAtomicRename = false;
+fs.renameSync = (source, destination) => {
+  if (destination === corruptFile) {
+    sawAtomicRename = true;
+    assert.match(source, /\.tmp$/);
+    assert.equal(fs.existsSync(source), true, "temporary file is complete before rename");
+    assert.equal(fs.existsSync(destination), false, "destination stays untouched until rename");
+    assert.equal(JSON.parse(fs.readFileSync(source, "utf8")).active.source, "foreground_input");
+  }
+  return originalRename(source, destination);
+};
+try {
+  assert.equal(recovered.observe({ gameRunning: true, healthy: true, trigger: true,
+    source: "foreground_input", confidence: "medium", lastInputAt: time }).state, "active");
+} finally {
+  fs.renameSync = originalRename;
+}
+assert.equal(sawAtomicRename, true);
+assert.equal(createUsageWindowMonitor({ ...options, filePath: corruptFile }).observe({
+  gameRunning: true, healthy: true, trigger: false }).state, "active");
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log("Usage window monitor tests passed");

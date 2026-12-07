@@ -20,14 +20,27 @@ function createUsageWindowMonitor(options) {
   const agentVersion = String(options.agentVersion || "unknown");
   const maxPending = Math.max(20, Number(options.maxPending || 500));
   const keepActiveAfterEnd = options.keepActiveAfterEnd === true;
+  const onDiagnostic = typeof options.onDiagnostic === "function" ? options.onDiagnostic : () => {};
   let state = { version: 2, bayCode, windowPolicy, active: null, lastEndedAt: null, pending: [], rejected: [] };
-  let loadFailed = false;
+
+  function quarantine(error) {
+    const backup = `${filePath}.corrupt-${Date.now()}-${randomUUID()}`;
+    fs.renameSync(filePath, backup);
+    const prefix = `${path.basename(filePath)}.corrupt-`;
+    try {
+      const backups = fs.readdirSync(path.dirname(filePath)).filter((name) => name.startsWith(prefix)).sort();
+      for (const name of backups.slice(0, -3)) fs.unlinkSync(path.join(path.dirname(filePath), name));
+    } catch { /* keep the quarantined state even if pruning fails */ }
+    try { onDiagnostic({ event: "usage_window_state_quarantined", filePath: backup, error: error.message }); } catch { /* diagnostics cannot block recovery */ }
+  }
 
   function load() {
     if (!filePath || !fs.existsSync(filePath)) return;
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if ((parsed?.version !== 1 && parsed?.version !== 2) || parsed?.bayCode !== bayCode || !Array.isArray(parsed.pending)) return;
+      if ((parsed?.version !== 1 && parsed?.version !== 2) || parsed?.bayCode !== bayCode || !Array.isArray(parsed.pending)) {
+        throw new Error("invalid_usage_window_state");
+      }
       const storedPolicy = parsed.windowPolicy || "rolling_60";
       state = {
         version: 2,
@@ -41,8 +54,8 @@ function createUsageWindowMonitor(options) {
         pending: parsed.pending.slice(-maxPending),
         rejected: Array.isArray(parsed.rejected) ? parsed.rejected.slice(-100) : []
       };
-    } catch {
-      loadFailed = true;
+    } catch (error) {
+      quarantine(error);
     }
   }
 
@@ -50,7 +63,13 @@ function createUsageWindowMonitor(options) {
     if (!filePath) return;
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tempPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tempPath, JSON.stringify(state, null, 2), "utf8");
+    const fd = fs.openSync(tempPath, "w");
+    try {
+      fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tempPath, filePath);
   }
 
@@ -143,7 +162,6 @@ function createUsageWindowMonitor(options) {
   function observe(args) {
     const observedMs = Number.isFinite(args.observedMs) ? args.observedMs : now();
     const observedAt = new Date(observedMs).toISOString();
-    if (loadFailed) return snapshot(observedAt, false, args.gameRunning ?? null);
 
     let changed = false;
     if (!keepActiveAfterEnd && state.active && observedMs >= Date.parse(state.active.endsAt)) {
@@ -175,7 +193,6 @@ function createUsageWindowMonitor(options) {
   }
 
   function applyServerResult(ackIds = [], rejected = []) {
-    if (loadFailed) return;
     const acknowledged = new Set(ackIds);
     const permanent = new Set(
       rejected
@@ -195,7 +212,6 @@ function createUsageWindowMonitor(options) {
 
   load();
   function end(reason = "lobby_idle") {
-    if (loadFailed) return false;
     const changed = endActive(reason, new Date(now()).toISOString());
     if (changed) persist();
     return changed;

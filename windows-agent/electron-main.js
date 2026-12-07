@@ -31,7 +31,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.7";
+const VERSION = "0.10.8";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -1332,6 +1332,7 @@ async function startAgentLoop() {
         windowPolicy: config.usageWindowPolicy,
         timezoneOffsetMinutes: 9 * 60,
         agentVersion: VERSION,
+        onDiagnostic: (event) => log("Usage window state recovery", event),
         keepActiveAfterEnd: config.standbyScreenEnabled
       })
     : null;
@@ -1346,7 +1347,8 @@ async function startAgentLoop() {
       log("Golf usage observer unavailable", { error: error.message });
     }
   }
-  roundEventOutbox = createRoundEventOutbox({ filePath: ROUND_OUTBOX_PATH, bayCode: config.bayCode });
+  roundEventOutbox = createRoundEventOutbox({ filePath: ROUND_OUTBOX_PATH, bayCode: config.bayCode,
+    onDiagnostic: (event) => log("Round event outbox recovery", event) });
   roundReportOutbox = config.roundCountingEnabled
     ? createRoundReportOutbox({ filePath: ROUND_REPORT_OUTBOX_PATH, bayCode: config.bayCode })
     : null;
