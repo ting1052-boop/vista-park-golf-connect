@@ -25,7 +25,9 @@ function createUsageWindowMonitor(options) {
 
   function quarantine(error) {
     const backup = `${filePath}.corrupt-${Date.now()}-${randomUUID()}`;
-    fs.renameSync(filePath, backup);
+    // A locked file must not stop the Agent: continue with fresh state; the next persist overwrites it.
+    try { fs.renameSync(filePath, backup); }
+    catch (renameError) { error = new Error(`${error.message}; rename_failed: ${renameError.message}`); }
     const prefix = `${path.basename(filePath)}.corrupt-`;
     try {
       const backups = fs.readdirSync(path.dirname(filePath)).filter((name) => name.startsWith(prefix)).sort();
