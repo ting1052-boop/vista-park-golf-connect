@@ -79,6 +79,12 @@ function createObserverTransport({ config, run, onError, now = Date.now, schedul
   return {
     poll,
     observe,
+    requestImmediate() {
+      if (stopped) return;
+      if (observer) immediateAt = Math.min(immediateAt, Math.max(now() + 500, lastAttempt + 2_000));
+      else retryAt = now() || 1;
+      arm();
+    },
     isEligible: () => eligible,
     isObserver: () => observer,
     sessionHeaders: () => eligible && now() >= negotiationAfter ? { "x-vista-observer-protocol": "2" } : {},

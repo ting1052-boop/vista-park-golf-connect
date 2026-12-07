@@ -14,6 +14,27 @@ const roundPolicy = { protocol: 2, pollIntervalSeconds: 60 };
 const confirmation = { session: null, observerPolicy };
 const healthy = { ok: true, observerPolicy };
 
+test("standby click requests an immediate heartbeat between 300-second polls", async () => {
+  const time = clock();
+  const payloads = [];
+  let usage = { state: "awaiting_input" };
+  const transport = createObserverTransport({ config: songdo, ...time,
+    onError: (error) => { throw error; },
+    run: async () => {
+      payloads.push({ agentVersion: "0.10.6", usage: { ...usage } });
+      transport.acceptSession(confirmation);
+      transport.acceptHeartbeat(healthy);
+    }
+  });
+  await transport.poll();
+  usage = { state: "active", startedAt: "2026-12-07T13:42:00.000Z", endsAt: "2026-12-07T14:42:00.000Z" };
+  transport.requestImmediate();
+  await time.advance(2_000);
+  assert.equal(payloads.length, 2);
+  assert.deepEqual(payloads[1], { agentVersion: "0.10.6", usage });
+  transport.stop();
+});
+
 function clock() {
   let time = 100_000;
   let id = 0;

@@ -1,14 +1,14 @@
 {
     "name":  "vista-windows-agent",
     "private":  true,
-    "version":  "0.10.5",
+    "version":  "0.10.6",
     "description":  "Windows bay agent for VISTA Park Golf Connect",
     "main":  "electron-main.js",
     "scripts":  {
                     "start":  "electron .",
                     "start:overlay":  "electron .",
                     "start:legacy":  "node vista-agent.js",
-                    "check":  "node --check vista-agent.js \u0026\u0026 node --check electron-main.js \u0026\u0026 node --check electron-preload.js \u0026\u0026 node --check standby-preload.js \u0026\u0026 node --check renderer/renderer.js \u0026\u0026 node api-base-switch.test.js \u0026\u0026 node observer-transport.test.js \u0026\u0026 node usage-window-monitor.test.js \u0026\u0026 node standby-state.test.js \u0026\u0026 node golf-usage-monitor.test.js \u0026\u0026 node agent-config.test.js \u0026\u0026 node game-log-probe.test.js \u0026\u0026 node screen-golf-monitor.test.js \u0026\u0026 node screen-hole-detector.test.js \u0026\u0026 node round-event-outbox.test.js \u0026\u0026 node round-report-outbox.test.js \u0026\u0026 node round-ledger.test.js \u0026\u0026 node game-log-locator.test.js \u0026\u0026 node native-hole-log.test.js && node package-files.test.js",
+                    "check":  "node --check vista-agent.js \u0026\u0026 node --check electron-main.js \u0026\u0026 node --check electron-preload.js \u0026\u0026 node --check standby-preload.js \u0026\u0026 node --check renderer/renderer.js \u0026\u0026 node agent-loop-runtime.test.js \u0026\u0026 node api-base-switch.test.js \u0026\u0026 node observer-transport.test.js \u0026\u0026 node usage-window-monitor.test.js \u0026\u0026 node standby-state.test.js \u0026\u0026 node golf-usage-monitor.test.js \u0026\u0026 node agent-config.test.js \u0026\u0026 node game-log-probe.test.js \u0026\u0026 node screen-golf-monitor.test.js \u0026\u0026 node screen-hole-detector.test.js \u0026\u0026 node round-event-outbox.test.js \u0026\u0026 node round-report-outbox.test.js \u0026\u0026 node round-ledger.test.js \u0026\u0026 node game-log-locator.test.js \u0026\u0026 node native-hole-log.test.js && node package-files.test.js",
                     "dist":  "electron-builder --win dir --config.win.signAndEditExecutable=false",
                     "dist:portable":  "electron-builder --win portable --config.win.signAndEditExecutable=false",
                     "dist:installer":  "electron-builder --win nsis --config.win.signAndEditExecutable=false"
@@ -30,6 +30,7 @@
                                 "golf-usage-monitor.js",
                                 "usage-window-monitor.js",
                                 "standby-state.js",
+                                "agent-loop-runtime.js",
                                 "standby-preload.js",
                                 "golf-lobby-detector.js",
                                 "golf-lobby-snapshot.ps1",

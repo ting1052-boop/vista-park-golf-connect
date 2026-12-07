@@ -22,6 +22,7 @@ const { createObserverTransport } = require("./observer-transport");
 const { createRoundLedger } = require("./round-ledger");
 const { createRoundReportOutbox } = require("./round-report-outbox");
 const { createApiBaseSwitch } = require("./api-base-switch");
+const { startAgentLoopRuntime } = require("./agent-loop-runtime");
 
 const ROOT = __dirname; // bundled, read-only when packaged (asar)
 const BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.json");
@@ -30,7 +31,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.5";
+const VERSION = "0.10.6";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -90,6 +91,21 @@ let lastHeartbeatIssueLoggedAt = 0;
 let agentTransport = null;
 let cachedSession = null;
 let apiBaseSwitch = null;
+const standbyFailuresLogged = new Set();
+
+function logStandbyFailureOnce(kind, error) {
+  if (standbyFailuresLogged.has(kind)) return;
+  standbyFailuresLogged.add(kind);
+  log("Standby helper failed", { kind, error: error?.message ?? String(error) });
+}
+
+function withTimeout(work, ms, label) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(work),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms); })
+  ]).finally(() => clearTimeout(timer));
+}
 
 app.on("second-instance", () => {
   const window = setupWindow && !setupWindow.isDestroyed() ? setupWindow : mainWindow;
@@ -1217,6 +1233,14 @@ ipcMain.on?.("standby-input", (event) => {
   standbyState.input();
   renderStandby();
   if (prior === "standby") {
+    const usage = usageWindowMonitor.observe({ gameRunning: true, trigger: false, healthy: true });
+    latestGameTelemetry = {
+      ...(latestGameTelemetry ?? createGameTelemetry({ gameRunning: true, gameState: "unknown",
+        roundStatus: "unknown", stateSource: "process", confidence: "low" })),
+      usage
+    };
+    observeTransportChanges();
+    agentTransport?.requestImmediate();
     void lobbyDetector?.focusGame();
     void refreshGameTelemetry();
   }
@@ -1226,15 +1250,19 @@ ipcMain.on?.("standby-dismiss", (event) => {
   standbyState.dismissNotice(); renderStandby();
 });
 
-async function startStandby() {
+function startStandby() {
   if (standbyTimer) clearInterval(standbyTimer);
   if (inputTimer) clearInterval(inputTimer);
   standbyState = createStandbyState({ usage: usageWindowMonitor });
   try {
     lobbyDetector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
       userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance,
-      onDiagnostic: writeGameDiagnostic });
-  } catch (error) { log("Lobby detector unavailable", { error: error.message }); }
+      onDiagnostic: (event) => {
+        writeGameDiagnostic(event);
+        if (event.event === "lobby_sample_failed" || event.event === "ud7_focus_failed")
+          logStandbyFailureOnce(event.event, event.error);
+      } });
+  } catch (error) { logStandbyFailureOnce("lobby_setup", error); }
   globalShortcut.register("Control+Alt+Shift+F12", () => {
     standbyState.escape(); renderStandby(); log("Standby operator escape activated");
   });
@@ -1244,26 +1272,36 @@ async function startStandby() {
     if (inputPollPending) { renderStandby(); return; }
     inputPollPending = true;
     try {
-    const snap = await inputReader();
-    if (snap && Number.isSafeInteger(snap.inputTick)) {
-      if (standbyState.view().phase === "countdown" && lastInputTick !== null && snap.inputTick !== lastInputTick) standbyState.input();
-      lastInputTick = snap.inputTick;
-    }
-    renderStandby();
-    } finally { inputPollPending = false; }
+      const snap = await withTimeout(inputReader, 6000, "input sample");
+      if (!snap) logStandbyFailureOnce("input_sample", "empty or invalid input sample");
+      if (snap && Number.isSafeInteger(snap.inputTick)) {
+        if (standbyState.view().phase === "countdown" && lastInputTick !== null && snap.inputTick !== lastInputTick) standbyState.input();
+        lastInputTick = snap.inputTick;
+      }
+      renderStandby();
+    } catch (error) { logStandbyFailureOnce("input_sample", error); }
+    finally { inputPollPending = false; }
   }, 1000);
+  let samplePending = false;
   const sample = async () => {
-    const result = lobbyDetector ? await lobbyDetector.sample() : { lobby: null, display: null };
-    if (result.display) ud7Display = result.display;
-    const previous = standbyState.view().phase;
-    standbyState.tick(result.lobby);
-    if (previous !== standbyState.view().phase) {
-      void refreshGameTelemetry();
-    }
-    renderStandby();
+    if (samplePending) return;
+    samplePending = true;
+    try {
+      const result = lobbyDetector
+        ? await withTimeout(() => lobbyDetector.sample(), 7000, "lobby sample")
+        : { lobby: null, display: null };
+      if (result.display) ud7Display = result.display;
+      const previous = standbyState.view().phase;
+      standbyState.tick(result.lobby);
+      if (previous !== standbyState.view().phase) {
+        void refreshGameTelemetry();
+      }
+      renderStandby();
+    } catch (error) { logStandbyFailureOnce("lobby_sample", error); }
+    finally { samplePending = false; }
   };
-  await sample();
   standbyTimer = setInterval(() => { void sample(); }, 30_000);
+  void sample();
 }
 
 async function startAgentLoop() {
@@ -1341,18 +1379,18 @@ async function startAgentLoop() {
         onDiagnostic: writeGameDiagnostic
       })
     : null;
-  await startGameLogDiagnostics();
-  if (config.standbyScreenEnabled && usageWindowMonitor) await startStandby();
-  await tick();
-  void refreshGameTelemetry();
   if (gameTelemetryTimer) clearInterval(gameTelemetryTimer);
-  gameTelemetryTimer = setInterval(() => {
-    void refreshGameTelemetry();
-  }, config.gameTelemetryIntervalSeconds * 1000);
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => {
-    void tick();
-  }, Math.max(1, config.pollIntervalSeconds) * 1000);
+  ({ pollTimer, telemetryTimer: gameTelemetryTimer } = startAgentLoopRuntime({
+    tick, refreshTelemetry: refreshGameTelemetry,
+    startDiagnostics: startGameLogDiagnostics,
+    startStandby: config.standbyScreenEnabled && usageWindowMonitor ? startStandby : null,
+    pollIntervalMs: Math.max(1, config.pollIntervalSeconds) * 1000,
+    telemetryIntervalMs: config.gameTelemetryIntervalSeconds * 1000,
+    onError: (kind, error) => kind === "standby"
+      ? logStandbyFailureOnce("setup", error)
+      : log("Agent loop task failed", { kind, error: error.message })
+  }));
 }
 
 app.whenReady().then(async () => {
