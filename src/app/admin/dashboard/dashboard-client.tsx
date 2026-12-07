@@ -1334,6 +1334,9 @@ function BayCard({
           <h4 className="text-2xl font-extrabold">{bay.name}</h4>
           {!observationOnly ? <p className="mt-1 text-sm font-bold text-[#5f6b5e]">{storeMonitorOnly ? `이용 상태 · ${usageStateLabels[bay.usageState ?? "unknown"]}` : bay.mode}</p> : null}
           {usageText ? <p className="mt-1.5 text-base font-extrabold text-sky-800">{usageText}</p> : null}
+          {bay.gameActivity?.todayUsageStarts !== undefined ? (
+            <p className="mt-1 text-sm font-bold text-[#5f6b5e]">오늘 이용 {bay.gameActivity.todayUsageStarts}회</p>
+          ) : null}
         </div>
         {!observationOnly ? <div className={cn("grid size-11 shrink-0 place-items-center rounded-md", meta.iconBox)}>
           <StatusIcon size={23} aria-hidden="true" />

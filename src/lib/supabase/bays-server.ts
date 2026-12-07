@@ -6,6 +6,7 @@ import { closeSingleSession } from "@/lib/session-cleanup";
 import { getPcConnectionState, getUsageState } from "@/lib/bay-operating-state";
 import { getRecentShutdowns } from "@/lib/supabase/automation-status";
 import { getStoreObservationPolicy } from "@/lib/store-observation-policy";
+import { countTodayUsageVisits } from "@/lib/usage-visit-count";
 
 // 종료시각이 지난 뒤 이 시간이 더 지나도록 방치된(에이전트/크론이 못 닫은) 세션만
 // 대시보드 조회 시 자동 정리한다. 정상 종료 흐름(에이전트 5분 대기)과 겹치지 않게 여유를 둔다.
@@ -175,7 +176,7 @@ export async function getDashboardBays(storeId: string): Promise<LiveBay[]> {
       .select("event_id, bay_id, usage_id, event_type, occurred_at, started_at, ends_at, end_reason, source")
       .eq("store_id", storeId)
       .eq("event_type", "usage_started")
-      .gte("occurred_at", new Date(kstStartAsUtc).toISOString())
+      .gte("started_at", new Date(kstStartAsUtc - 70 * 60_000).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(500),
     getRecentShutdowns(admin, storeId, now.getTime())
@@ -218,6 +219,9 @@ export async function getDashboardBays(storeId: string): Promise<LiveBay[]> {
       usageStartsByBayId.set(event.bay_id, current);
     }
   }
+  const todayVisitsByBayId = countTodayUsageVisits(
+    [...usageStartsByBayId.values()].flat(), kstStartAsUtc
+  );
 
   // 각 타석 PC 온라인 여부 (agent_devices.last_seen_at 기준). 같은 타석에 여러 기기면 하나라도 켜져 있으면 온라인.
   const pcByBayId = new Map<
@@ -276,7 +280,6 @@ export async function getDashboardBays(storeId: string): Promise<LiveBay[]> {
     const base = session ? applySessionToBay(bay, session, now) : clearStaleInUseBay(bay);
     const pc = pcByBayId.get(bay.id);
     const activity = activityByBayId.get(bay.id) ?? [];
-    const usageStarts = usageStartsByBayId.get(bay.id) ?? [];
     const usage = pc?.gameTelemetry?.usage;
     const usageActive = Boolean(
       pc?.online && usage?.state === "active" &&
@@ -315,7 +318,7 @@ export async function getDashboardBays(storeId: string): Promise<LiveBay[]> {
       gameActivity: {
         supported: activitySupported || usageSupported,
         todayReturnedToLobby: activitySupported ? activity.length : undefined,
-        todayUsageStarts: usageSupported ? usageStarts.length : undefined,
+        todayUsageStarts: usageSupported ? todayVisitsByBayId.get(bay.id) ?? 0 : undefined,
         recentEvents: activity.slice(0, 10).map((event) => ({
           eventId: event.event_id,
           occurredAt: event.occurred_at,

@@ -13,6 +13,7 @@ export type AgentUsageEvent = {
   endsAt: string;
   endReason: "duration_elapsed" | "process_exit" | null;
   agentVersion: string;
+  continuation?: boolean;
 };
 
 export type UsageEventResult = {
@@ -70,9 +71,11 @@ export function normalizeAgentUsageEvent(value: unknown, now = new Date()): Agen
   if (endsMs - startedMs <= 0 || endsMs - startedMs > 60 * 60_000 || occurredMs < startedMs || now.getTime() - occurredMs > MAX_EVENT_AGE_MS) return null;
   if (raw.eventType === "usage_started" && endReason !== null) return null;
   if (raw.eventType === "usage_ended" && endReason === null) return null;
+  if (raw.continuation !== undefined && typeof raw.continuation !== "boolean") return null;
   return {
     eventId, usageId, eventType: raw.eventType, source: raw.source, windowPolicy, confidence,
-    occurredAt, startedAt, endsAt, endReason, agentVersion
+    occurredAt, startedAt, endsAt, endReason, agentVersion,
+    ...(raw.continuation !== undefined ? { continuation: raw.continuation as boolean } : {})
   };
 }
 

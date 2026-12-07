@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen, globalShortcut } = require("electron");
+const { app, BrowserWindow, desktopCapturer, ipcMain, screen, globalShortcut, powerMonitor } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -31,7 +31,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.6";
+const VERSION = "0.10.7";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -1183,6 +1183,11 @@ ipcMain.handle("select-bay", (_event, bayCode) => {
 });
 
 function renderStandby() {
+  try { renderStandbyWindows(); }
+  catch (error) { logStandbyFailureOnce("render", error); }
+}
+
+function renderStandbyWindows() {
   if (!standbyState) return;
   const view = standbyState.view();
   const displays = screen.getAllDisplays();
@@ -1208,13 +1213,16 @@ function renderStandby() {
       window.setAlwaysOnTop(true, "screen-saver");
       if (kind === "countdown") window.setIgnoreMouseEvents(true, { forward: true });
       window.webContents.on("did-finish-load", () => {
+        try {
         if (!window.isDestroyed()) {
           window.showInactive();
           if (kind === "standby") window.focus();
           renderStandby();
         }
+        } catch (error) { logStandbyFailureOnce("window_load", error); }
       });
-      void window.loadFile(path.join(ROOT, "screens", "standby.html"));
+      void window.loadFile(path.join(ROOT, "screens", "standby.html"))
+        .catch((error) => logStandbyFailureOnce("window_file", error));
       item = { key, window };
       standbyWindows.push(item);
     }
@@ -1228,6 +1236,7 @@ function renderStandby() {
 }
 
 ipcMain.on?.("standby-input", (event) => {
+  try {
   if (!standbyState || !standbyWindows.some((item) => item.window.webContents === event.sender)) return;
   const prior = standbyState.view().phase;
   standbyState.input();
@@ -1241,13 +1250,16 @@ ipcMain.on?.("standby-input", (event) => {
     };
     observeTransportChanges();
     agentTransport?.requestImmediate();
-    void lobbyDetector?.focusGame();
-    void refreshGameTelemetry();
+    void lobbyDetector?.focusGame().catch((error) => logStandbyFailureOnce("focus", error));
+    void refreshGameTelemetry().catch((error) => logStandbyFailureOnce("telemetry", error));
   }
+  } catch (error) { logStandbyFailureOnce("input", error); }
 });
 ipcMain.on?.("standby-dismiss", (event) => {
+  try {
   if (!standbyState || !standbyWindows.some((item) => item.window.webContents === event.sender)) return;
   standbyState.dismissNotice(); renderStandby();
+  } catch (error) { logStandbyFailureOnce("dismiss", error); }
 });
 
 function startStandby() {
@@ -1264,10 +1276,12 @@ function startStandby() {
       } });
   } catch (error) { logStandbyFailureOnce("lobby_setup", error); }
   globalShortcut.register("Control+Alt+Shift+F12", () => {
-    standbyState.escape(); renderStandby(); log("Standby operator escape activated");
+    try { standbyState.escape(); renderStandby(); log("Standby operator escape activated"); }
+    catch (error) { logStandbyFailureOnce("escape", error); }
   });
   const inputReader = createWindowsInputReader({ helperSourcePath: path.join(ROOT, "golf-input-snapshot.ps1"), userDataPath: USER_DATA });
   inputTimer = setInterval(async () => {
+    try {
     standbyState.clock();
     if (inputPollPending) { renderStandby(); return; }
     inputPollPending = true;
@@ -1281,6 +1295,7 @@ function startStandby() {
       renderStandby();
     } catch (error) { logStandbyFailureOnce("input_sample", error); }
     finally { inputPollPending = false; }
+    } catch (error) { logStandbyFailureOnce("input_loop", error); }
   }, 1000);
   let samplePending = false;
   const sample = async () => {
@@ -1294,7 +1309,7 @@ function startStandby() {
       const previous = standbyState.view().phase;
       standbyState.tick(result.lobby);
       if (previous !== standbyState.view().phase) {
-        void refreshGameTelemetry();
+        void refreshGameTelemetry().catch((error) => logStandbyFailureOnce("telemetry", error));
       }
       renderStandby();
     } catch (error) { logStandbyFailureOnce("lobby_sample", error); }
@@ -1325,7 +1340,7 @@ async function startAgentLoop() {
       golfUsageMonitor = createGolfUsageMonitor({
         processNames: config.gameProcessNames,
         usageWindow: usageWindowMonitor,
-        readSnapshot: createWindowsInputReader({ helperSourcePath: path.join(ROOT, "golf-input-snapshot.ps1"), userDataPath: USER_DATA })
+        getSystemIdleTime: () => powerMonitor.getSystemIdleTime()
       });
     } catch (error) {
       log("Golf usage observer unavailable", { error: error.message });

@@ -20,7 +20,7 @@ function createUsageWindowMonitor(options) {
   const agentVersion = String(options.agentVersion || "unknown");
   const maxPending = Math.max(20, Number(options.maxPending || 500));
   const keepActiveAfterEnd = options.keepActiveAfterEnd === true;
-  let state = { version: 2, bayCode, windowPolicy, active: null, pending: [], rejected: [] };
+  let state = { version: 2, bayCode, windowPolicy, active: null, lastEndedAt: null, pending: [], rejected: [] };
   let loadFailed = false;
 
   function load() {
@@ -36,6 +36,8 @@ function createUsageWindowMonitor(options) {
         active: storedPolicy === windowPolicy && parsed.active && typeof parsed.active === "object"
           ? parsed.active
           : null,
+        lastEndedAt: storedPolicy === windowPolicy && typeof parsed.lastEndedAt === "string"
+          ? parsed.lastEndedAt : null,
         pending: parsed.pending.slice(-maxPending),
         rejected: Array.isArray(parsed.rejected) ? parsed.rejected.slice(-100) : []
       };
@@ -76,6 +78,7 @@ function createUsageWindowMonitor(options) {
   function endActive(reason, occurredAt) {
     if (!state.active) return false;
     enqueue({ ...eventBase(state.active, "usage_ended", occurredAt), endReason: reason });
+    state.lastEndedAt = occurredAt;
     state.active = null;
     return true;
   }
@@ -96,8 +99,11 @@ function createUsageWindowMonitor(options) {
       endsAt: new Date(endsMs).toISOString(),
       lastInputAt: source === "foreground_input" ? lastInputAt || occurredAt : null
     };
+    const previousEndMs = state.lastEndedAt ? Date.parse(state.lastEndedAt) : NaN;
+    const continuation = source === "foreground_input" && Number.isFinite(previousEndMs) &&
+      startedMs >= previousEndMs && startedMs - previousEndMs <= 10 * 60_000;
     state.active = active;
-    enqueue({ ...eventBase(active, "usage_started", active.startedAt), endReason: null });
+    enqueue({ ...eventBase(active, "usage_started", active.startedAt), endReason: null, continuation });
     return true;
   }
 

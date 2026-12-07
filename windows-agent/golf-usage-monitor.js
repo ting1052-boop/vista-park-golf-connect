@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const { createUsageWindowMonitor } = require("./usage-window-monitor");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createUsageWindowMonitor } = require("./usage-window-monitor");
 const { execFile } = require("node:child_process");
 
 function resolveGolfUsageConfig(config) {
@@ -28,48 +28,46 @@ function resolveGolfUsageConfig(config) {
   };
 }
 
-function createGolfUsageMonitor({ processNames, durationMs = 60 * 60_000, readSnapshot, now = Date.now, usageWindow = null }) {
-  const names = new Set(processNames.map((name) => name.toLowerCase().replace(/\.exe$/, "")));
+function createGolfUsageMonitor({ durationMs = 60 * 60_000, getSystemIdleTime, now = Date.now, usageWindow = null }) {
   const windowMonitor = usageWindow || createUsageWindowMonitor({
     bayCode: "memory",
     durationMs,
     now,
     agentVersion: "test"
   });
-  let previousInput = null;
+  let previousInputMoment = null;
   return {
     async observe(gameRunning) {
       const time = now();
       if (gameRunning !== true) {
-        previousInput = null;
+        previousInputMoment = null;
         return windowMonitor.observe({ gameRunning, trigger: false, healthy: gameRunning === false, observedMs: time });
       }
-      let snapshot;
-      try { snapshot = await readSnapshot(); } catch { snapshot = null; }
-      if (!snapshot || !Number.isSafeInteger(snapshot.inputTick) || snapshot.inputTick < 0 ||
-          typeof snapshot.foregroundProcess !== "string") {
-        // Re-baseline after a gap; never attribute an old input to the current window.
-        previousInput = null;
-        return windowMonitor.observe({ gameRunning, trigger: false, healthy: false, observedMs: time });
+      let idleSeconds;
+      try { idleSeconds = getSystemIdleTime(); } catch { idleSeconds = null; }
+      // A failed idle sample does not make the working game-process check unhealthy.
+      if (!Number.isFinite(idleSeconds) || idleSeconds < 0) {
+        return windowMonitor.observe({ gameRunning, trigger: false, healthy: true, observedMs: time });
       }
-      const fresh = previousInput !== null && previousInput !== snapshot.inputTick;
-      previousInput = snapshot.inputTick;
-      const targetInput = fresh && names.has(snapshot.foregroundProcess.toLowerCase().replace(/\.exe$/, ""));
+      const inputMoment = time - Math.floor(idleSeconds) * 1000;
+      // Idle time is rounded to seconds; allow for that rounding between polls.
+      const targetInput = previousInputMoment !== null && inputMoment - previousInputMoment > 1500;
+      previousInputMoment = inputMoment;
       return windowMonitor.observe({
         gameRunning,
         trigger: targetInput,
         healthy: true,
         source: "foreground_input",
         confidence: "medium",
-        lastInputAt: targetInput ? time : null,
+        lastInputAt: targetInput ? inputMoment : null,
         observedMs: time
       });
     }
   };
 }
 
+// Legacy standby experiment still uses the snapshot helper when explicitly enabled.
 function createWindowsInputReader({ helperSourcePath, userDataPath }) {
-  // PowerShell cannot execute a script inside app.asar.
   const helperPath = path.join(userDataPath, "golf-input-snapshot.ps1");
   fs.copyFileSync(helperSourcePath, helperPath);
   return () => new Promise((resolve) => {

@@ -5,8 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { createUsageWindowMonitor } = require("./usage-window-monitor");
 
-function createIds() {
-  let value = 0;
+function createIds(start = 0) {
+  let value = start;
   return () => `00000000-0000-4000-8000-${String(++value).padStart(12, "0")}`;
 }
 
@@ -66,6 +66,15 @@ assert.equal(restored.observe({
   lastInputAt: time
 }).state, "active");
 assert.equal(restored.listEvents().filter((event) => event.eventType === "usage_started").length, 2);
+assert.equal(restored.listEvents().at(-1).continuation, true, "next rolling window is the same visit");
+
+const again = createUsageWindowMonitor({ ...options, createId: createIds(10) });
+time += 60 * 60_000;
+again.observe({ gameRunning: true, trigger: false, healthy: true });
+time += 11 * 60_000;
+again.observe({ gameRunning: true, trigger: true, healthy: true,
+  source: "foreground_input", confidence: "medium", lastInputAt: time });
+assert.equal(again.listEvents().at(-1).continuation, false, "a gap over ten minutes starts a visit");
 
 restored.applyServerResult(restored.listEvents().map((event) => event.eventId), []);
 assert.equal(restored.pendingCount(), 0);
