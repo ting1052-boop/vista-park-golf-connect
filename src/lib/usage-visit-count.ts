@@ -6,7 +6,9 @@ export type UsageStartForVisit = {
   ends_at: string;
 };
 
-const CONTINUATION_MS = 10 * 60_000;
+// Owner decision 2026-12-08: at Songdo the next resident usually starts right after a 60-minute
+// window ends, so any start at or after the previous window's end is a new visit. Only a start that
+// overlaps the previous window (an agent restart replaying the same use) is merged.
 
 export function countTodayUsageVisits(rows: UsageStartForVisit[], dayStartMs: number): Map<string, number> {
   const counts = new Map<string, number>();
@@ -24,9 +26,9 @@ export function countTodayUsageVisits(rows: UsageStartForVisit[], dayStartMs: nu
     if (seen.has(key)) continue;
     seen.add(key);
     const previousEnd = lastGolfWindow.get(row.bay_id);
-    const continuation = previousEnd !== undefined && start - previousEnd <= CONTINUATION_MS;
-    if (start >= dayStartMs && !continuation) counts.set(row.bay_id, (counts.get(row.bay_id) ?? 0) + 1);
-    lastGolfWindow.set(row.bay_id, end);
+    const overlap = previousEnd !== undefined && start < previousEnd;
+    if (start >= dayStartMs && !overlap) counts.set(row.bay_id, (counts.get(row.bay_id) ?? 0) + 1);
+    lastGolfWindow.set(row.bay_id, Math.max(end, previousEnd ?? end));
   }
   return counts;
 }
