@@ -2,7 +2,7 @@ param([string]$PointsJson, [switch]$Focus)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
-$names = @('UD7','ParOnGolfV5')
+$names = @('UD7')
 $game = Get-Process | Where-Object { $names -contains $_.ProcessName -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
 if (-not $game) { throw 'UD7 main window unavailable' }
 if ($Focus) {

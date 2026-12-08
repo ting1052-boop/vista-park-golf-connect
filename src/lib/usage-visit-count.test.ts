@@ -32,3 +32,12 @@ test("a window that began yesterday and is still running absorbs an overlapping 
   ];
   assert.equal(countTodayUsageVisits(rows, day).get("golf-7") ?? 0, 0);
 });
+
+test("an early lobby end makes the next fresh input a new visit", () => {
+  const first = { ...row("first", 0), event_type: "usage_started" as const };
+  const ended = { ...first, event_type: "usage_ended" as const,
+    occurred_at: new Date(day + 5 * 60_000).toISOString() };
+  const next = { ...row("next", 6), event_type: "usage_started" as const };
+  assert.equal(countTodayUsageVisits([next, ended, first], day).get("golf-2"), 2);
+  assert.equal(countTodayUsageVisits([next, first], day).get("golf-2"), 1);
+});

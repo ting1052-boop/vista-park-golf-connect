@@ -21,7 +21,7 @@ function createUsageWindowMonitor(options) {
   const maxPending = Math.max(20, Number(options.maxPending || 500));
   const keepActiveAfterEnd = options.keepActiveAfterEnd === true;
   const onDiagnostic = typeof options.onDiagnostic === "function" ? options.onDiagnostic : () => {};
-  let state = { version: 2, bayCode, windowPolicy, active: null, lastEndedAt: null, pending: [], rejected: [] };
+  let state = { version: 2, bayCode, windowPolicy, active: null, lastEndedAt: null, lastEndReason: null, pending: [], rejected: [] };
 
   function quarantine(error) {
     const backup = `${filePath}.corrupt-${Date.now()}-${randomUUID()}`;
@@ -53,6 +53,8 @@ function createUsageWindowMonitor(options) {
           : null,
         lastEndedAt: storedPolicy === windowPolicy && typeof parsed.lastEndedAt === "string"
           ? parsed.lastEndedAt : null,
+        lastEndReason: storedPolicy === windowPolicy && typeof parsed.lastEndReason === "string"
+          ? parsed.lastEndReason : null,
         pending: parsed.pending.slice(-maxPending),
         rejected: Array.isArray(parsed.rejected) ? parsed.rejected.slice(-100) : []
       };
@@ -100,6 +102,7 @@ function createUsageWindowMonitor(options) {
     if (!state.active) return false;
     enqueue({ ...eventBase(state.active, "usage_ended", occurredAt), endReason: reason });
     state.lastEndedAt = occurredAt;
+    state.lastEndReason = reason;
     state.active = null;
     return true;
   }
@@ -121,7 +124,7 @@ function createUsageWindowMonitor(options) {
       lastInputAt: source === "foreground_input" ? lastInputAt || occurredAt : null
     };
     const previousEndMs = state.lastEndedAt ? Date.parse(state.lastEndedAt) : NaN;
-    const continuation = source === "foreground_input" && Number.isFinite(previousEndMs) &&
+    const continuation = source === "foreground_input" && state.lastEndReason !== "lobby_idle" && Number.isFinite(previousEndMs) &&
       startedMs >= previousEndMs && startedMs - previousEndMs <= 10 * 60_000;
     state.active = active;
     enqueue({ ...eventBase(active, "usage_started", active.startedAt), endReason: null, continuation });

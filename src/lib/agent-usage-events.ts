@@ -11,7 +11,7 @@ export type AgentUsageEvent = {
   occurredAt: string;
   startedAt: string;
   endsAt: string;
-  endReason: "duration_elapsed" | "process_exit" | null;
+  endReason: "duration_elapsed" | "process_exit" | "lobby_idle" | null;
   agentVersion: string;
   continuation?: boolean;
 };
@@ -57,7 +57,8 @@ export function normalizeAgentUsageEvent(value: unknown, now = new Date()): Agen
     ? raw.confidence : null;
   const windowPolicy = raw.windowPolicy === undefined ? "rolling_60" : raw.windowPolicy;
   const endReason = raw.endReason === null || raw.endReason === undefined || raw.endReason === ""
-    ? null : raw.endReason === "duration_elapsed" || raw.endReason === "process_exit" ? raw.endReason : undefined;
+    ? null : raw.endReason === "duration_elapsed" || raw.endReason === "process_exit" || raw.endReason === "lobby_idle"
+      ? raw.endReason : undefined;
   if (
     !eventId || !usageId || !UUID_PATTERN.test(eventId) || !UUID_PATTERN.test(usageId) ||
     !occurredAt || !startedAt || !endsAt || !agentVersion || !confidence || endReason === undefined ||
@@ -104,7 +105,9 @@ export async function storeAgentUsageEvents(
       occurred_at: event.occurredAt,
       started_at: event.startedAt,
       ends_at: event.endsAt,
-      end_reason: event.endReason,
+      // The deployed table CHECK allows only duration_elapsed/process_exit.
+      // Preserve lobby_idle in the agent protocol; persist it as duration_elapsed until a schema change is approved.
+      end_reason: event.endReason === "lobby_idle" ? "duration_elapsed" : event.endReason,
       agent_version: event.agentVersion
     });
     if (!error) {

@@ -17,6 +17,7 @@ const { resolveGolfUsageConfig, createGolfUsageMonitor, createWindowsInputReader
 const { createUsageWindowMonitor } = require("./usage-window-monitor");
 const { createStandbyState } = require("./standby-state");
 const { createGolfLobbyDetector } = require("./golf-lobby-detector");
+const { createGolfLobbyIdleMonitor } = require("./golf-lobby-idle-monitor");
 const { pathToFileURL } = require("node:url");
 const { createObserverTransport } = require("./observer-transport");
 const { createRoundLedger } = require("./round-ledger");
@@ -31,7 +32,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.8";
+const VERSION = "0.10.9";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -72,6 +73,7 @@ let golfUsageMonitor = null;
 let usageWindowMonitor = null;
 let standbyState = null;
 let lobbyDetector = null;
+let lobbyIdleMonitor = null;
 let standbyWindows = [];
 let standbyTimer = null;
 let inputTimer = null;
@@ -599,6 +601,7 @@ async function collectGameTelemetry() {
 
   const result = await runTasklist();
   if (!result.ok) {
+    lobbyIdleMonitor?.setGameRunning(false);
     return createGameTelemetry({
       gameRunning: null,
       gameState: "unknown",
@@ -615,6 +618,7 @@ async function collectGameTelemetry() {
     .split(/\r?\n/)
     .map((line) => /^"((?:[^"]|"")*)"/.exec(line)?.[1]?.replace(/""/g, '"').toLowerCase())
     .filter(Boolean);
+  lobbyIdleMonitor?.setGameRunning(runningNames.includes("ud7.exe"));
   const gameRunning = runningNames.some((name) => configuredNames.has(name));
 
   if (standbyState) {
@@ -1321,6 +1325,8 @@ function startStandby() {
 
 async function startAgentLoop() {
   agentTransport?.stop();
+  lobbyIdleMonitor?.stop();
+  lobbyIdleMonitor = null;
   cachedSession = null;
   agentTransport = createObserverTransport({ config, run: syncAgentTransport, onError: (error) => log("Agent transport failed", { error: error.message }) });
   golfUsageMonitor = null;
@@ -1345,6 +1351,26 @@ async function startAgentLoop() {
       });
     } catch (error) {
       log("Golf usage observer unavailable", { error: error.message });
+    }
+    if (golfUsageMonitor && config.gameMonitoringEnabled) {
+      try {
+        lobbyDetector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
+          userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance });
+        lobbyIdleMonitor = createGolfLobbyIdleMonitor({ usageWindow: usageWindowMonitor,
+          sample: async () => {
+            const result = await lobbyDetector.sample();
+            if (result.lobby === null) throw new Error("lobby snapshot unavailable");
+            return result;
+          },
+          onFailure: (error) => log("Lobby idle sample failed", { error: error.message }),
+          onEnd: () => {
+            latestGameTelemetry = { ...latestGameTelemetry,
+              usage: usageWindowMonitor.observe({ gameRunning: true, trigger: false, healthy: true }) };
+            observeTransportChanges();
+            agentTransport?.requestImmediate();
+          } });
+        lobbyIdleMonitor.start();
+      } catch (error) { log("Lobby idle observer unavailable", { error: error.message }); }
     }
   }
   roundEventOutbox = createRoundEventOutbox({ filePath: ROUND_OUTBOX_PATH, bayCode: config.bayCode,
@@ -1454,6 +1480,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  lobbyIdleMonitor?.stop();
   globalShortcut?.unregisterAll();
   if (standbyTimer) clearInterval(standbyTimer);
   if (inputTimer) clearInterval(inputTimer);

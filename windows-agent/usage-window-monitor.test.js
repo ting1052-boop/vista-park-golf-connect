@@ -160,5 +160,16 @@ assert.equal(sawAtomicRename, true);
 assert.equal(createUsageWindowMonitor({ ...options, filePath: corruptFile }).observe({
   gameRunning: true, healthy: true, trigger: false }).state, "active");
 
+const lobbyFile = path.join(root, "lobby.json");
+const lobbyUsage = createUsageWindowMonitor({ ...options, filePath: lobbyFile, createId: createIds(100) });
+lobbyUsage.observe({ gameRunning: true, healthy: true, trigger: true,
+  source: "foreground_input", confidence: "medium", lastInputAt: time });
+assert.equal(lobbyUsage.end("lobby_idle"), true);
+time += 1000;
+const resumedLobby = createUsageWindowMonitor({ ...options, filePath: lobbyFile, createId: createIds(110) });
+resumedLobby.observe({ gameRunning: true, healthy: true, trigger: true,
+  source: "foreground_input", confidence: "medium", lastInputAt: time });
+assert.equal(resumedLobby.listEvents().at(-1).continuation, false, "lobby departure starts a new visit");
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log("Usage window monitor tests passed");

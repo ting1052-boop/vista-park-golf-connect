@@ -175,10 +175,9 @@ export async function getDashboardBays(storeId: string): Promise<LiveBay[]> {
       .from("agent_usage_events")
       .select("event_id, bay_id, usage_id, event_type, occurred_at, started_at, ends_at, end_reason, source")
       .eq("store_id", storeId)
-      .eq("event_type", "usage_started")
       .gte("started_at", new Date(kstStartAsUtc - 70 * 60_000).toISOString())
       .order("occurred_at", { ascending: false })
-      .limit(500),
+      .limit(1000),
     getRecentShutdowns(admin, storeId, now.getTime())
   ]);
 
