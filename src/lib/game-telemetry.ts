@@ -177,8 +177,11 @@ export function normalizeGameTelemetry(value: unknown, now = new Date()): GameTe
     if (input.state === "active") {
       if (gameRunning !== true || !startedAt || !endsAt || endsMs <= observedMs ||
           endsMs - Date.parse(startedAt) <= 0 || endsMs - Date.parse(startedAt) > 60 * 60_000) return null;
+      // Agent 0.10.7+ records the input moment (idle-time based) as lastInputAt but starts the window
+      // when it samples, a few seconds to minutes later. Allow that gap; a customer who clicks once and
+      // then only swings was rejected for the whole hour (Songdo golf 7, 2026-12-08).
       if (input.source === "foreground_input" && (!lastInputAt ||
-          Date.parse(startedAt) > observedMs || Date.parse(lastInputAt) < Date.parse(startedAt) ||
+          Date.parse(startedAt) > observedMs || Date.parse(lastInputAt) < Date.parse(startedAt) - 5 * 60_000 ||
           Date.parse(lastInputAt) > observedMs)) return null;
     } else if (input.state === "awaiting_input" && (startedAt !== null || endsAt !== null)) return null;
     usage = {
