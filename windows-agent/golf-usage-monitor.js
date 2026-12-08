@@ -23,7 +23,7 @@ function resolveGolfUsageConfig(config) {
       (config.golfUsageMonitoringEnabled !== false && songdoGolf),
     profile: "golf_input",
     processNames: Array.isArray(config.golfUsageProcessNames) && config.golfUsageProcessNames.length
-      ? config.golfUsageProcessNames : ["UD7.exe", "ParOnGolfV5.exe"],
+      ? config.golfUsageProcessNames : ["UD7.exe"], // ParOnGolfV5 is the always-on kiosk analysis app, not the game (Songdo field check 2026-12-08)
     durationMs: 60 * 60_000
   };
 }
