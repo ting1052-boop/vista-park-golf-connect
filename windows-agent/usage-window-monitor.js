@@ -126,6 +126,9 @@ function createUsageWindowMonitor(options) {
     const previousEndMs = state.lastEndedAt ? Date.parse(state.lastEndedAt) : NaN;
     const continuation = source === "foreground_input" && state.lastEndReason !== "lobby_idle" && Number.isFinite(previousEndMs) &&
       startedMs >= previousEndMs && startedMs - previousEndMs <= 10 * 60_000;
+    // Restart within 10 min of a timed-out window is usually the leaving customer tapping UD7's "종료";
+    // the lobby monitor checks these right away instead of after 30 minutes (Songdo golf 1, 2026-12-09).
+    if (continuation) active.continuation = true;
     state.active = active;
     enqueue({ ...eventBase(active, "usage_started", active.startedAt), endReason: null, continuation });
     return true;

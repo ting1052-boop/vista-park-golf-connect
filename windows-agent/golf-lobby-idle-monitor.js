@@ -26,7 +26,7 @@ function createGolfLobbyIdleMonitor({ usageWindow, sample, onEnd = () => {}, onF
     }
     if (active.usageId !== lastUsageId) { streak = 0; lastUsageId = active.usageId; }
     const startedMs = Date.parse(active.startedAt ?? "");
-    if (Number.isFinite(startedMs) && now() - startedMs < SKIP_FIRST_MS) return;
+    if (!active.continuation && Number.isFinite(startedMs) && now() - startedMs < SKIP_FIRST_MS) return;
     pending = true;
     let timeout;
     try {

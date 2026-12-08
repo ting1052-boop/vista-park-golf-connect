@@ -13,7 +13,9 @@ if ($Focus) {
 if (-not $PointsJson) { throw 'PointsJson required' }
 $display = [System.Windows.Forms.Screen]::FromHandle($game.MainWindowHandle)
 $bounds = $display.Bounds
-$points = @($PointsJson | ConvertFrom-Json)
+# Windows PowerShell 5.1 emits a JSON array as ONE pipeline item; @(...) would wrap it into a 1-element array
+# and $point.x became an array (field failure, Songdo golf 7, 2026-12-09). Assign directly; foreach enumerates it.
+$points = $PointsJson | ConvertFrom-Json
 $bitmap = New-Object System.Drawing.Bitmap(1, 1)
 $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
 try {

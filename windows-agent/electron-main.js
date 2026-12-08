@@ -1355,7 +1355,8 @@ async function startAgentLoop() {
     if (golfUsageMonitor && config.gameMonitoringEnabled) {
       try {
         lobbyDetector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
-          userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance });
+          userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance,
+          onDiagnostic: writeGameDiagnostic });
         lobbyIdleMonitor = createGolfLobbyIdleMonitor({ usageWindow: usageWindowMonitor,
           sample: async () => {
             const result = await lobbyDetector.sample();

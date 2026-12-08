@@ -67,6 +67,20 @@ test("no sampling during the first 30 minutes of a visit", async () => {
   assert.equal(calls, 1);
 });
 
+test("a restart right after a timed-out visit is checked immediately", async () => {
+  let calls = 0;
+  const clock = Date.parse("2026-12-08T10:00:00Z");
+  const active = { usageId: "tap-exit", startedAt: "2026-12-08T10:00:00Z", continuation: true };
+  const monitor = createGolfLobbyIdleMonitor({
+    usageWindow: { active: () => active, end: () => true },
+    sample: async () => { calls++; return { lobby: true }; },
+    timeoutMs: 20, now: () => clock
+  });
+  monitor.setGameRunning(true);
+  await monitor.tick();
+  assert.equal(calls, 1);
+});
+
 test("inactive or stopped UD7 does not sample", async () => {
   let calls = 0;
   const { monitor, deactivate } = harness(async () => { calls++; return { lobby: true }; });
