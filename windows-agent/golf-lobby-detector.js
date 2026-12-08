@@ -3,19 +3,27 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
+// UD7 lobby (Songdo golf 7, 1280x800, 2026-12-09): the right side of the red/orange/yellow/green cards at
+// 70% height, clear of the white golfer silhouettes, plus the dark-blue background top right.
+// The fifth "이어하기" card is left out: it only lights up after a stroke round.
 const DEFAULT_POINTS = [
-  { x: 6 / 37, y: 12 / 21, rgb: [233, 50, 56] },
-  { x: 13 / 37, y: 12 / 21, rgb: [255, 124, 48] },
-  { x: 19 / 37, y: 12 / 21, rgb: [217, 162, 5] },
-  { x: 24 / 37, y: 12 / 21, rgb: [117, 192, 79] },
-  { x: 29 / 37, y: 12 / 21, rgb: [35, 186, 225] },
+  { x: 0.23, y: 0.7, rgb: [233, 50, 56] },
+  { x: 0.375, y: 0.7, rgb: [255, 124, 48] },
+  { x: 0.525, y: 0.7, rgb: [217, 162, 5] },
+  { x: 0.705, y: 0.7, rgb: [117, 192, 79] },
   { x: 34 / 37, y: 5 / 21, rgb: [20, 67, 125] }
 ];
+const DEFAULT_SPREAD = 0.015;
+// A point matches when any of its sampled pixels is within tolerance of the expected colour.
+function pointMatches(samples, rgb, limit) {
+  return (Array.isArray(samples) ? samples : [samples]).some((color) => color && ["r", "g", "b"].every((channel, c) =>
+    Number.isInteger(color[channel]) && Math.abs(color[channel] - rgb[c]) <= limit));
+}
 function createGolfLobbyDetector({ helperSourcePath, userDataPath, points = DEFAULT_POINTS,
-  tolerance = 45, onDiagnostic = () => {} }) {
+  tolerance = 45, spread = DEFAULT_SPREAD, onDiagnostic = () => {} }) {
   const helperPath = path.join(userDataPath, "golf-lobby-snapshot.ps1");
   fs.copyFileSync(helperSourcePath, helperPath);
-  const configured = Array.isArray(points) && points.length === 6 && points.every((p) =>
+  const configured = Array.isArray(points) && points.length >= 3 && points.every((p) =>
     Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 &&
     Array.isArray(p.rgb) && p.rgb.length === 3 && p.rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255))
     ? points : DEFAULT_POINTS;
@@ -27,12 +35,13 @@ function createGolfLobbyDetector({ helperSourcePath, userDataPath, points = DEFA
   return {
     async sample() {
       try {
-        const raw = JSON.parse(await run(["-PointsJson", JSON.stringify(configured.map(({ x, y }) => ({ x, y })))]));
-        if (!Array.isArray(raw.colors) || raw.colors.length !== 6) throw new Error("invalid_pixel_count");
-        const lobby = raw.colors.every((color, index) =>
-          ["r", "g", "b"].every((channel, c) => Number.isInteger(color[channel]) &&
-            Math.abs(color[channel] - configured[index].rgb[c]) <= limit));
-        onDiagnostic({ event: "lobby_pixels", colors: raw.colors, display: raw.display, lobby, tolerance: limit });
+        const raw = JSON.parse(await run(["-PointsJson", JSON.stringify(configured.map(({ x, y }) => ({ x, y }))),
+          "-Spread", String(Number.isFinite(spread) ? spread : DEFAULT_SPREAD)]));
+        if (!Array.isArray(raw.colors) || raw.colors.length !== configured.length) throw new Error("invalid_pixel_count");
+        const matched = raw.colors.map((samples, index) => pointMatches(samples, configured[index].rgb, limit));
+        const lobby = matched.every(Boolean);
+        onDiagnostic({ event: "lobby_pixels", matched, centers: raw.colors.map((s) => Array.isArray(s) ? s[Math.floor(s.length / 2)] : s),
+          display: raw.display, lobby, tolerance: limit });
         return { lobby, display: raw.display };
       } catch (error) {
         onDiagnostic({ event: "lobby_sample_failed", error: error.message });
@@ -42,4 +51,4 @@ function createGolfLobbyDetector({ helperSourcePath, userDataPath, points = DEFA
     focusGame() { return run(["-Focus"]).catch((error) => onDiagnostic({ event: "ud7_focus_failed", error: error.message })); }
   };
 }
-module.exports = { createGolfLobbyDetector, DEFAULT_POINTS };
+module.exports = { createGolfLobbyDetector, DEFAULT_POINTS, pointMatches };

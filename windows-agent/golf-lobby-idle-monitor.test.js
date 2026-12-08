@@ -2,17 +2,17 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createGolfLobbyIdleMonitor } = require("./golf-lobby-idle-monitor");
-const { DEFAULT_POINTS } = require("./golf-lobby-detector");
+const { DEFAULT_POINTS, pointMatches } = require("./golf-lobby-detector");
 
-test("Songdo golf 7 measurements are the default lobby points", () => {
-  assert.deepEqual(DEFAULT_POINTS, [
-    { x: 6 / 37, y: 12 / 21, rgb: [233, 50, 56] },
-    { x: 13 / 37, y: 12 / 21, rgb: [255, 124, 48] },
-    { x: 19 / 37, y: 12 / 21, rgb: [217, 162, 5] },
-    { x: 24 / 37, y: 12 / 21, rgb: [117, 192, 79] },
-    { x: 29 / 37, y: 12 / 21, rgb: [35, 186, 225] },
-    { x: 34 / 37, y: 5 / 21, rgb: [20, 67, 125] }
-  ]);
+test("lobby points skip the 이어하기 card and tolerate a white silhouette pixel", () => {
+  assert.equal(DEFAULT_POINTS.length, 5);
+  assert.ok(!DEFAULT_POINTS.some((p) => p.rgb.join() === "35,186,225"));
+  const white = { r: 255, g: 255, b: 255 };
+  const red = { r: 233, g: 50, b: 56 };
+  assert.equal(pointMatches([white, white, red], [233, 50, 56], 45), true);
+  assert.equal(pointMatches([white, white, white], [233, 50, 56], 45), false);
+  // golf 7 field reading 2026-12-09: a single sample (old helper output) still works
+  assert.equal(pointMatches({ r: 255, g: 124, b: 49 }, [255, 124, 48], 45), true);
 });
 
 function harness(sample) {
