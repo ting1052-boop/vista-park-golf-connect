@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { pcConnectionLabels, usageStateLabels, type PcConnectionState, type UsageState } from "@/lib/bay-operating-state";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { automationHasFreshPending, createVisiblePoller } from "@/lib/visible-poller";
@@ -9,6 +8,7 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  Lightbulb,
   ListChecks,
   Loader2,
   Monitor,
@@ -86,12 +86,6 @@ type ApiResponse = { ok?: boolean; message?: string; requiresForce?: boolean };
 
 const DEFAULT_OPEN_TIME = "06:00";
 const DEFAULT_CLOSE_TIME = "23:00";
-
-function remainingLabel(session: SessionRow) {
-  if (session.remainingMinutes === null) return "시간 확인 필요";
-  if (session.remainingMinutes <= 0) return `${Math.abs(session.remainingMinutes)}분 초과`;
-  return `${session.remainingMinutes}분 남음`;
-}
 
 function BayControls({
   bay,
@@ -187,7 +181,7 @@ function BayControls({
   );
 }
 
-export function AutomationClient({ storeId }: { storeId: string }) {
+export function AutomationClient({ storeId, canControlShared = false }: { storeId: string; canControlShared?: boolean }) {
   const [status, setStatus] = useState<AutomationStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -465,6 +459,36 @@ export function AutomationClient({ storeId }: { storeId: string }) {
           {status?.scheduleAvailable === false ? <p className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm font-bold text-amber-800">운영시간 DB 설정이 아직 적용되지 않았습니다.</p> : null}
         </section>
 
+        {canControlShared ? (
+          <section className="mt-5 flex flex-col gap-4 rounded-md border border-[#dfe8dc] bg-white p-5 shadow-soft-line sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="grid size-12 shrink-0 place-items-center rounded-md bg-vista-leaf text-white"><Lightbulb size={22} /></span>
+              <div>
+                <h2 className="text-lg font-extrabold">매장 조명·냉난방</h2>
+                <p className="mt-1 text-sm leading-6 text-[#697468]">로비·홀 조명과 냉난방만 켜고 끕니다. 타석 장비는 그대로 둡니다. 개점·폐점 때 쓰는 버튼입니다.</p>
+              </div>
+            </div>
+            <div className="grid shrink-0 grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy !== null || !controllerReady}
+                onClick={() => void run("shared_on", "매장 조명과 냉난방을 켭니다. 타석 장비는 켜지 않습니다. 진행할까요?")}
+                className="rounded-md border border-emerald-300 bg-emerald-50 px-5 py-3 text-sm font-extrabold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                조명·냉난방 ON
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null || !controllerReady}
+                onClick={() => void run("shared_off", "매장 조명과 냉난방을 끕니다. 타석 장비는 그대로 둡니다. 진행할까요?")}
+                className="rounded-md border border-[#d5ddd3] bg-white px-5 py-3 text-sm font-extrabold text-[#697468] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                조명·냉난방 OFF
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         <section className="mt-5 grid gap-4 md:grid-cols-3">
           <button
             type="button"
@@ -479,13 +503,18 @@ export function AutomationClient({ storeId }: { storeId: string }) {
 
           <button
             type="button"
-            disabled={busy !== null || !controllerReady}
-            onClick={() => void run("shared_on", "공용 조명과 냉난방 준비 명령을 보냅니다. 실행할까요?")}
+            disabled={busy !== null}
+            onClick={() =>
+              void run(
+                "store_prepare",
+                "조명·냉난방과 모든 타석의 프로젝터·PC를 함께 켭니다.\n\n평소에는 손님이 입장할 때 해당 타석만 자동으로 켜집니다. 단체 예약이나 점검처럼 전체를 미리 켜야 할 때만 사용하세요. 진행할까요?"
+              )
+            }
             className="rounded-md border border-[#dfe8dc] bg-white p-5 text-left shadow-soft-line transition hover:border-vista-leaf hover:bg-vista-fairway disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="grid size-12 place-items-center rounded-md bg-vista-leaf text-white"><Zap size={22} /></span>
-            <h2 className="mt-4 text-lg font-extrabold">매장 준비 ON</h2>
-            <p className="mt-2 text-sm leading-6 text-[#697468]">매장 노트북 제어기에 공용 장비 준비를 요청합니다.</p>
+            <h2 className="mt-4 text-lg font-extrabold">매장 전체 준비 ON</h2>
+            <p className="mt-2 text-sm leading-6 text-[#697468]">조명·냉난방과 모든 타석 프로젝터·PC를 함께 켭니다. 단체 예약·점검 때만 사용합니다.</p>
           </button>
 
           <button
@@ -580,39 +609,7 @@ export function AutomationClient({ storeId }: { storeId: string }) {
           </div>
         </section>
 
-        <section className="mt-6 grid gap-6 xl:grid-cols-[1.25fr_0.75fr]">
-          <article className="rounded-md border border-[#dfe8dc] bg-white shadow-soft-line">
-            <div className="flex items-center justify-between gap-4 border-b border-[#e5ece1] p-5">
-              <div>
-                <p className="text-sm font-bold text-vista-leaf">실시간 이용 현황</p>
-                <h2 className="mt-1 text-xl font-extrabold">현재 이용 세션</h2>
-              </div>
-              <button type="button" onClick={() => void load()} className="inline-flex items-center gap-2 rounded-md border border-[#cad8c6] px-3 py-2 text-sm font-bold disabled:opacity-60" disabled={loading}>
-                <RefreshCw size={16} className={loading ? "animate-spin" : ""} /> 새로고침
-              </button>
-            </div>
-            <div className="divide-y divide-[#edf2ea]">
-              {loading ? (
-                <div className="flex items-center gap-2 p-5 text-sm font-bold text-[#697468]"><Loader2 className="animate-spin" size={18} /> 불러오는 중</div>
-              ) : status?.sessions.length ? (
-                status.sessions.map((session) => (
-                  <div key={session.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="text-lg font-extrabold">{session.bay} <span className="ml-2 text-sm font-bold text-[#697468]">{session.customer}</span></p>
-                      <p className="mt-1 text-sm text-[#697468]">{session.startedAt} 시작 · {session.endsAt} 종료 예정</p>
-                    </div>
-                    <span className={`w-fit rounded-md px-3 py-2 text-sm font-extrabold ${session.expired ? "bg-rose-100 text-rose-800" : "bg-sky-100 text-sky-800"}`}>{remainingLabel(session)}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="p-8 text-center text-sm font-bold text-[#697468]">진행 중인 이용이 없습니다.</div>
-              )}
-            </div>
-            <div className="border-t border-[#edf2ea] p-4">
-              <Link href="/admin/dashboard" className="text-sm font-extrabold text-vista-leaf hover:underline">타석별 입장·이용 종료는 운영 대시보드에서 처리합니다.</Link>
-            </div>
-          </article>
-
+        <section className="mt-6">
           <article className="rounded-md border border-[#dfe8dc] bg-white p-5 shadow-soft-line">
             <p className="text-sm font-bold text-vista-leaf">제어 기록</p>
             <h2 className="mt-1 text-xl font-extrabold">최근 자동화 로그</h2>

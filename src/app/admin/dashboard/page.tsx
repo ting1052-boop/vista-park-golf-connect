@@ -1,5 +1,3 @@
-import { commonAutomationScripts } from "@/lib/automation/device-map";
-import { getAutomationDeviceStatuses, getLatestScriptRuns, getPowerState } from "@/lib/supabase/automation-status";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { getDashboardBays } from "@/lib/supabase/bays-server";
 import { getDashboardOperationalRows } from "@/lib/supabase/dashboard";
@@ -33,23 +31,13 @@ export default async function AdminDashboardPage() {
   if (!adminContext) redirect("/admin/login");
   const currentStoreId = adminContext.storeId;
   const stores = await listAdminStores(adminContext);
-  const [bayResult, dashboardResult, automationResult, sharedPowerResult, roundResult] = await Promise.allSettled([
+  const [bayResult, dashboardResult, roundResult] = await Promise.allSettled([
     getDashboardBays(currentStoreId),
     getDashboardOperationalRows(currentStoreId),
-    getAutomationDeviceStatuses(currentStoreId),
-    // Command history, not physical lighting/HVAC power feedback.
-    getLatestScriptRuns(createSupabaseAdminClient(), currentStoreId, true).then((runs) =>
-      getPowerState(runs, commonAutomationScripts.on, commonAutomationScripts.off)
-    ),
     adminContext.storeRoundCounting ? getOpenCourseRounds(currentStoreId) : Promise.resolve({} as Record<string, OpenRound>)
   ]);
   const openRounds = roundResult.status === "fulfilled" ? roundResult.value : {};
   const bays = bayResult.status === "fulfilled" ? bayResult.value : [];
-  const automationDevices = automationResult.status === "fulfilled" ? automationResult.value : [];
-  const sharedPower =
-    sharedPowerResult.status === "fulfilled"
-      ? sharedPowerResult.value
-      : { on: null, failed: false, lastRunAt: null };
   const dashboardRows =
     dashboardResult.status === "fulfilled"
       ? dashboardResult.value
@@ -65,9 +53,6 @@ export default async function AdminDashboardPage() {
       : null,
     dashboardResult.status === "rejected"
       ? `오늘 예약 현황을 불러오지 못했습니다: ${dashboardResult.reason instanceof Error ? dashboardResult.reason.message : "알 수 없는 오류"}`
-      : null,
-    automationResult.status === "rejected"
-      ? `장비 상태를 불러오지 못했습니다: ${automationResult.reason instanceof Error ? automationResult.reason.message : "알 수 없는 오류"}`
       : null
   ].filter(Boolean);
 
@@ -82,8 +67,6 @@ export default async function AdminDashboardPage() {
       initialAlerts={dashboardRows.alerts}
       initialNoShows={dashboardRows.noShows}
       initialTodayReservationSummary={dashboardRows.todaySummary}
-      initialAutomationDevices={automationDevices}
-      initialSharedPower={sharedPower}
       initialError={errors.length > 0 ? errors.join(" / ") : null}
     />
   );
