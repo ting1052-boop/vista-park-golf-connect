@@ -127,16 +127,30 @@ export function RemoteAccessClient() {
   const [listSort, setListSort] = useState<DeviceSort>("bay");
   const visibleDevices = getVisibleDevices(devices, listStoreId, listSort);
 
-  const load = useCallback(async (deviceId?: string) => {
+  // 변경 이력만 따로 읽는다. 목록은 그대로 두고 펼친 칸만 채운다.
+  const loadHistory = useCallback(async (deviceId: string) => {
+    setHistory([]);
+    try {
+      const response = await fetch(
+        `/api/admin/remote-access?only=history&deviceId=${encodeURIComponent(deviceId)}`,
+        { cache: "no-store" }
+      );
+      const data = (await response.json()) as ApiResponse;
+      if (!response.ok || data.ok === false) throw new Error(data.message ?? "변경 이력을 불러오지 못했습니다.");
+      setHistory(data.history ?? []);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "변경 이력을 불러오지 못했습니다.");
+    }
+  }, []);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const url = deviceId ? `/api/admin/remote-access?deviceId=${encodeURIComponent(deviceId)}` : "/api/admin/remote-access";
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch("/api/admin/remote-access", { cache: "no-store" });
       const data = (await response.json()) as ApiResponse;
       if (!response.ok || data.ok === false) throw new Error(data.message ?? "원격접속 목록을 불러오지 못했습니다.");
       setDevices(data.devices ?? []);
-      setHistory(data.history ?? []);
       setStores(data.stores ?? []);
       setEnrollment(data.enrollment ?? {});
       setEnrollmentSupported(data.enrollmentSupported !== false);
@@ -231,7 +245,7 @@ export function RemoteAccessClient() {
       return;
     }
     setOpenHistoryFor(deviceId);
-    void load(deviceId);
+    void loadHistory(deviceId);
   };
 
   const copyId = async (anydeskId: string) => {
@@ -255,7 +269,10 @@ export function RemoteAccessClient() {
         </div>
         <button
           type="button"
-          onClick={() => void load(openHistoryFor ?? undefined)}
+          onClick={() => {
+            void load();
+            if (openHistoryFor) void loadHistory(openHistoryFor);
+          }}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-md border border-[#cad8c6] bg-white px-4 py-2 text-sm font-bold disabled:opacity-60"
         >

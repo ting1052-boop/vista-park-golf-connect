@@ -39,6 +39,17 @@ type HistoryRow = {
   change_source: string;
 };
 
+function toHistoryEntry(row: HistoryRow) {
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    previousAnydeskId: row.previous_anydesk_id,
+    newAnydeskId: row.new_anydesk_id,
+    changedAt: row.changed_at,
+    changeSource: row.change_source
+  };
+}
+
 // 전 매장 PC 의 AnyDesk ID·등록 창구를 다루므로 본사관리자 전용이다. 로그인만 확인하면
 // 공개 가입한 아무 계정이나 원격접속 정보를 보고 등록 창구를 열 수 있다.
 // 역할이 없으면 관리자가 아니므로 401, 매장관리자는 403.
@@ -68,6 +79,18 @@ export async function GET(request: NextRequest) {
   }
 
   const deviceId = request.nextUrl.searchParams.get("deviceId");
+
+  // 변경 이력만 펼칠 때는 이력만 읽는다. 목록 전체를 다시 읽을 필요가 없다.
+  if (deviceId && request.nextUrl.searchParams.get("only") === "history") {
+    const { data, error } = await supabase
+      .from("bay_pc_anydesk_history")
+      .select("id, device_id, bay_id, previous_anydesk_id, new_anydesk_id, changed_at, change_source")
+      .eq("device_id", deviceId)
+      .order("changed_at", { ascending: false })
+      .limit(50);
+    if (error) return NextResponse.json({ ok: false, message: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true, history: ((data ?? []) as HistoryRow[]).map(toHistoryEntry) });
+  }
 
   // device_token_hash 는 어떤 경우에도 고르지 않는다.
   const columns =
@@ -133,14 +156,7 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  const history = ((historyResult.data ?? []) as HistoryRow[]).map((row) => ({
-    id: row.id,
-    deviceId: row.device_id,
-    previousAnydeskId: row.previous_anydesk_id,
-    newAnydeskId: row.new_anydesk_id,
-    changedAt: row.changed_at,
-    changeSource: row.change_source
-  }));
+  const history = ((historyResult.data ?? []) as HistoryRow[]).map(toHistoryEntry);
 
   // 수동 입력 폼의 매장·타석 드롭다운.
   const stores = storeRows.map((store) => ({
@@ -153,17 +169,21 @@ export async function GET(request: NextRequest) {
   }));
 
   // 매장별 등록 창구 상태. 창이 열린 동안만 세팅 도구가 토큰 없이 등록할 수 있다.
+  // 매장마다 DB 왕복이 생기므로 한꺼번에 보낸다(차례로 기다리면 매장 수만큼 느려진다).
   const enrollment: Record<string, { open: boolean; until: string | null; remaining: number | null }> = {};
   let enrollmentSupported = true;
-  for (const store of storeRows) {
-    try {
-      const state = await getEnrollmentState(supabase, store.id);
-      enrollmentSupported = enrollmentSupported && state.supported;
-      enrollment[store.id] = { open: state.open, until: state.until, remaining: state.remaining };
-    } catch {
+  const states = await Promise.all(
+    storeRows.map((store) => getEnrollmentState(supabase, store.id).catch(() => null))
+  );
+  storeRows.forEach((store, index) => {
+    const state = states[index];
+    if (!state) {
       enrollmentSupported = false;
+      return;
     }
-  }
+    enrollmentSupported = enrollmentSupported && state.supported;
+    enrollment[store.id] = { open: state.open, until: state.until, remaining: state.remaining };
+  });
 
   return NextResponse.json({ ok: true, devices, history, stores, enrollment, enrollmentSupported });
 }
