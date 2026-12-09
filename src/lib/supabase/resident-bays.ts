@@ -36,7 +36,7 @@ export async function getResidentBays(account: ResidentAccount): Promise<{ bays:
   const entry = {
     at: now.getTime(),
     bays: buildResidentBays(bayResult.data ?? [], agents, account.bayCodePrefix, now.getTime(), policy.telemetryMaxAgeMs,
-      account.bayLabel)
+      account.bayLabel, account.mergeBays)
   };
   cache.set(key, entry);
   return entry;

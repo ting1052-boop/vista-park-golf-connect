@@ -10,6 +10,8 @@ export type ResidentAccount = {
   title: string;
   /** 있으면 타석 이름을 "<bayLabel> N번" 으로 보여준다 (예: "골프" → "골프 1번"). 없으면 DB 표시 이름. */
   bayLabel?: string;
+  /** 한 타석에 PC 가 여럿인 경우 묶을 bay_code 목록 (예: [["A-06","A-07"]]). 묶인 칸은 하나로 센다. */
+  mergeBays?: string[][];
 };
 
 export type ResidentBayState = "in_use" | "empty" | "closed" | "checking" | "maintenance";
@@ -22,7 +24,7 @@ export type ResidentAgentInput = {
   telemetry?: { observedAt: string; gameRunning?: boolean | null; usage?: { state: string; endsAt?: string | null } } | null;
 };
 
-// RESIDENT_VIEW_ACCOUNTS = [{"login":"songdo","passwordSha256":"<hex>","storeId":"<uuid>","bayCodePrefix":"A-","title":"송도 골프 이용현황","bayLabel":"골프"}]
+// RESIDENT_VIEW_ACCOUNTS = [{"login":"songdo","passwordSha256":"<hex>","storeId":"<uuid>","bayCodePrefix":"A-","title":"송도 골프 이용현황","bayLabel":"골프","mergeBays":[["A-06","A-07"]]}]
 export function parseResidentAccounts(raw: string | undefined): ResidentAccount[] {
   if (!raw) return [];
   try {
@@ -32,7 +34,9 @@ export function parseResidentAccounts(raw: string | undefined): ResidentAccount[
       !!a && typeof a.login === "string" && a.login.length > 0 &&
       typeof a.passwordSha256 === "string" && /^[0-9a-f]{64}$/i.test(a.passwordSha256) &&
       typeof a.storeId === "string" && typeof a.bayCodePrefix === "string" && typeof a.title === "string" &&
-      (a.bayLabel === undefined || typeof a.bayLabel === "string"));
+      (a.bayLabel === undefined || typeof a.bayLabel === "string") &&
+      (a.mergeBays === undefined || (Array.isArray(a.mergeBays) &&
+        a.mergeBays.every((g: unknown) => Array.isArray(g) && g.every((c) => typeof c === "string")))));
   } catch {
     return [];
   }
@@ -67,9 +71,9 @@ export function verifyResidentCookie(accounts: ResidentAccount[], secret: string
 
 export function buildResidentBays(
   bays: ResidentBayInput[], agents: ResidentAgentInput[], bayCodePrefix: string, nowMs: number, telemetryMaxAgeMs: number,
-  bayLabel?: string
+  bayLabel?: string, mergeBays: string[][] = []
 ): ResidentBay[] {
-  return bays
+  const list: ResidentBay[] = bays
     .filter((bay) => bay.bay_code.startsWith(bayCodePrefix))
     .sort((a, b) => a.bay_code.localeCompare(b.bay_code))
     .map((bay) => {
@@ -90,4 +94,18 @@ export function buildResidentBays(
       }
       return { ...base, state: "empty" as const };
     });
+  // 묶인 PC 들은 첫 칸 자리에 한 칸으로: 하나라도 이용 중이면 이용 중(남은 시간은 긴 쪽).
+  const rank: Record<ResidentBayState, number> = { in_use: 0, empty: 1, checking: 2, maintenance: 3, closed: 4 };
+  for (const group of mergeBays) {
+    const members = list.filter((b) => group.includes(b.code));
+    if (members.length < 2) continue;
+    const best = members.reduce((a, b) => (rank[b.state] < rank[a.state] ? b : a));
+    const remaining = Math.max(...members.map((b) => b.remainingMinutes ?? 0));
+    const numbers = members.map((b) => Number(b.code.slice(bayCodePrefix.length)));
+    const name = bayLabel && numbers.every(Number.isInteger) ? `${bayLabel} ${numbers.join("·")}번` : members.map((b) => b.name).join(" · ");
+    const merged: ResidentBay = { code: members[0].code, name, state: best.state, ...(best.state === "in_use" ? { remainingMinutes: remaining } : {}) };
+    list.splice(list.indexOf(members[0]), 1, merged);
+    for (const extra of members.slice(1)) list.splice(list.indexOf(extra), 1);
+  }
+  return list;
 }

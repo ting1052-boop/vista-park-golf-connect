@@ -53,4 +53,16 @@ test("bay states: in use with minutes left, empty, PC off, stale, maintenance, p
     { code: "A-04", name: "골프 4번", state: "checking" },
     { code: "A-05", name: "골프 5번", state: "maintenance" }
   ]);
+  // 한 타석의 PC 2대(2번 비어 있음 + 1번 이용 중) → 한 칸, 이용 중
+  const merged = buildResidentBays(bays, agents, "A-", now, 630_000, "골프", [["A-01", "A-02"]]);
+  assert.equal(merged.length, 4);
+  assert.deepEqual(merged[0], { code: "A-01", name: "골프 1·2번", state: "in_use", remainingMinutes: 15 });
+  assert.deepEqual(buildResidentBays(bays, agents, "A-", now, 630_000, "골프", [["A-02", "A-03"]])[1],
+    { code: "A-02", name: "골프 2·3번", state: "empty" });
+});
+
+test("mergeBays in account config", () => {
+  const base = { login: "s", passwordSha256: "a".repeat(64), storeId: "x", bayCodePrefix: "A-", title: "t" };
+  assert.equal(parseResidentAccounts(JSON.stringify([{ ...base, mergeBays: [["A-06", "A-07"]] }])).length, 1);
+  assert.equal(parseResidentAccounts(JSON.stringify([{ ...base, mergeBays: "A-06" }])).length, 0);
 });
