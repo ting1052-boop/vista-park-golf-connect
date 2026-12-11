@@ -1,7 +1,7 @@
 ﻿& {
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 $url = 'https://github.com/ting1052-boop/vista-park-golf-connect/releases/download/agent-v0.10.10/VISTA-Bay-Agent.exe'
-$sha = '4D18039DA56669A995ED9F592331BD30001EDFBDC73F9CBCC4961F2FAC20A124'
+$sha = '66B8F674748EE36BBF009983DD7A169D0596C29740129A191FADAD2C70004C94'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ud = Join-Path $env:APPDATA 'vista-windows-agent'
 $cfgs = @((Join-Path $ud 'bays.config.local.json'), 'C:\ProgramData\VISTA\agent\bays.config.local.json') | Where-Object { Test-Path $_ }
