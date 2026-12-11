@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { verifyResidentCookie, type ResidentBay } from "@/lib/resident-status";
+import { findResidentByLinkKey, verifyResidentCookie, type ResidentBay } from "@/lib/resident-status";
 import { getResidentBays } from "@/lib/supabase/resident-bays";
 import { RESIDENT_COOKIE, residentConfig } from "./session";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "타석 이용현황", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "타석 이용현황", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
 const badge: Record<ResidentBay["state"], { label: string; className: string }> = {
   empty: { label: "비어 있음", className: "bg-emerald-100 text-emerald-800 ring-emerald-300" },
@@ -28,11 +28,14 @@ function LoginForm({ error }: { error: boolean }) {
   );
 }
 
-export default async function ResidentStatusPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function ResidentStatusPage({ searchParams }: { searchParams: Promise<{ error?: string; k?: string }> }) {
   const { accounts, secret } = residentConfig();
-  const account = verifyResidentCookie(accounts, secret, (await cookies()).get(RESIDENT_COOKIE)?.value, Date.now());
+  const params = await searchParams;
+  // 공유 링크(?k=)로 오면 로그인 없이 연다. 주소에 키가 남아 1분 자동 새로고침·즐겨찾기도 그대로 된다.
+  const viaLink = findResidentByLinkKey(accounts, params.k);
+  const account = viaLink ?? verifyResidentCookie(accounts, secret, (await cookies()).get(RESIDENT_COOKIE)?.value, Date.now());
   if (!account) {
-    return <main className="min-h-screen bg-[#f4f7f2] px-4"><LoginForm error={(await searchParams).error === "1"} /></main>;
+    return <main className="min-h-screen bg-[#f4f7f2] px-4"><LoginForm error={params.error === "1"} /></main>;
   }
 
   let bays: ResidentBay[] = [];
@@ -77,9 +80,11 @@ export default async function ResidentStatusPage({ searchParams }: { searchParam
             </p>
           </>
         )}
-        <form method="post" action="/status/logout" className="mt-6">
-          <button type="submit" className="text-xs font-bold text-[#697468] underline">로그아웃</button>
-        </form>
+        {viaLink ? null : (
+          <form method="post" action="/status/logout" className="mt-6">
+            <button type="submit" className="text-xs font-bold text-[#697468] underline">로그아웃</button>
+          </form>
+        )}
       </div>
     </main>
   );

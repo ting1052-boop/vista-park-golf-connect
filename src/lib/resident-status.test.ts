@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { buildResidentBays, checkResidentLogin, parseResidentAccounts, signResidentCookie, verifyResidentCookie } from "./resident-status.ts";
+import { buildResidentBays, checkResidentLogin, findResidentByLinkKey, parseResidentAccounts, signResidentCookie, verifyResidentCookie } from "./resident-status.ts";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const accounts = parseResidentAccounts(JSON.stringify([
@@ -65,4 +65,15 @@ test("mergeBays in account config", () => {
   const base = { login: "s", passwordSha256: "a".repeat(64), storeId: "x", bayCodePrefix: "A-", title: "t" };
   assert.equal(parseResidentAccounts(JSON.stringify([{ ...base, mergeBays: [["A-06", "A-07"]] }])).length, 1);
   assert.equal(parseResidentAccounts(JSON.stringify([{ ...base, mergeBays: "A-06" }])).length, 0);
+});
+
+test("share link key opens the account; wrong, empty or malformed keys do not", () => {
+  const base = { login: "s", passwordSha256: "a".repeat(64), storeId: "x", bayCodePrefix: "A-", title: "t" };
+  const list = parseResidentAccounts(JSON.stringify([{ ...base, linkKeySha256: sha("k1") }]));
+  assert.equal(findResidentByLinkKey(list, "k1")?.login, "s");
+  assert.equal(findResidentByLinkKey(list, "k2"), null);
+  assert.equal(findResidentByLinkKey(list, ""), null);
+  assert.equal(findResidentByLinkKey(list, undefined), null);
+  assert.equal(findResidentByLinkKey(accounts, "k1"), null);
+  assert.equal(parseResidentAccounts(JSON.stringify([{ ...base, linkKeySha256: "short" }])).length, 0);
 });

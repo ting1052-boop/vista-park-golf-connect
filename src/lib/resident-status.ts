@@ -12,6 +12,8 @@ export type ResidentAccount = {
   bayLabel?: string;
   /** 한 타석에 PC 가 여럿인 경우 묶을 bay_code 목록 (예: [["A-06","A-07"]]). 묶인 칸은 하나로 센다. */
   mergeBays?: string[][];
+  /** 있으면 /status?k=<키> 링크만으로 열린다(아파트 전용 게시판 공유용). 키를 바꾸면 기존 링크는 막힌다. */
+  linkKeySha256?: string;
 };
 
 export type ResidentBayState = "in_use" | "empty" | "closed" | "checking" | "maintenance";
@@ -35,6 +37,7 @@ export function parseResidentAccounts(raw: string | undefined): ResidentAccount[
       typeof a.passwordSha256 === "string" && /^[0-9a-f]{64}$/i.test(a.passwordSha256) &&
       typeof a.storeId === "string" && typeof a.bayCodePrefix === "string" && typeof a.title === "string" &&
       (a.bayLabel === undefined || typeof a.bayLabel === "string") &&
+      (a.linkKeySha256 === undefined || (typeof a.linkKeySha256 === "string" && /^[0-9a-f]{64}$/i.test(a.linkKeySha256))) &&
       (a.mergeBays === undefined || (Array.isArray(a.mergeBays) &&
         a.mergeBays.every((g: unknown) => Array.isArray(g) && g.every((c) => typeof c === "string")))));
   } catch {
@@ -51,6 +54,12 @@ function sameText(a: string, b: string) {
 export function checkResidentLogin(accounts: ResidentAccount[], login: string, password: string) {
   const hash = createHash("sha256").update(password).digest("hex");
   return accounts.find((a) => a.login === login.trim() && sameText(a.passwordSha256.toLowerCase(), hash)) ?? null;
+}
+
+export function findResidentByLinkKey(accounts: ResidentAccount[], key: string | undefined) {
+  if (!key) return null;
+  const hash = createHash("sha256").update(key).digest("hex");
+  return accounts.find((a) => a.linkKeySha256 && sameText(a.linkKeySha256.toLowerCase(), hash)) ?? null;
 }
 
 // 쿠키 = login.만료ms.서명. 서명에 비밀번호 해시를 섞어 비밀번호를 바꾸면 기존 접속이 모두 끊긴다.
