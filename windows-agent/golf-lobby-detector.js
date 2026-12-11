@@ -7,12 +7,11 @@ const { execFile } = require("node:child_process");
 // background top right. A card is either lit (colour background, white golfer) or unlit (white background,
 // colour golfer) — golf 7 showed both (2026-12-09 lit, 2026-12-11 red/green unlit). So each card is scanned
 // across most of its width from its centre: the colour sits on the left when unlit and on the right when lit.
-// The fifth "이어하기" card is left out: it only lights up after a stroke round.
+// Only the three left cards are checked (owner, 2026-12-11): "스트로크" and "이어하기" change after a stroke round.
 const DEFAULT_POINTS = [
   { x: 0.187, y: 0.7, rgb: [234, 50, 58] },
   { x: 0.336, y: 0.7, rgb: [255, 124, 48] },
   { x: 0.484, y: 0.7, rgb: [217, 162, 5] },
-  { x: 0.663, y: 0.7, rgb: [119, 192, 80] },
   { x: 34 / 37, y: 5 / 21, rgb: [20, 67, 125] }
 ];
 // ±5% of the width = 9 samples about 16px apart across a 158px card (1280 wide).

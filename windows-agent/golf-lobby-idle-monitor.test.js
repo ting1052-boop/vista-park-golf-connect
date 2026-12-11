@@ -4,9 +4,9 @@ const { test } = require("node:test");
 const { createGolfLobbyIdleMonitor } = require("./golf-lobby-idle-monitor");
 const { DEFAULT_POINTS, pointMatches } = require("./golf-lobby-detector");
 
-test("lobby points skip the 이어하기 card and tolerate a white silhouette pixel", () => {
-  assert.equal(DEFAULT_POINTS.length, 5);
-  assert.ok(!DEFAULT_POINTS.some((p) => p.rgb.join() === "35,186,225"));
+test("lobby points use only the three left cards and tolerate a white silhouette pixel", () => {
+  assert.equal(DEFAULT_POINTS.length, 4);
+  assert.ok(!DEFAULT_POINTS.some((p) => ["35,186,225", "119,192,80"].includes(p.rgb.join())));
   const white = { r: 255, g: 255, b: 255 };
   const red = { r: 233, g: 50, b: 56 };
   assert.equal(pointMatches([white, white, red], [233, 50, 56], 45), true);

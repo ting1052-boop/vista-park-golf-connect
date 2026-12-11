@@ -36,11 +36,19 @@ foreach ($cfg in $cfgs) {
 $mon = Join-Path $ud 'monitor.config.json'
 if ($golf -and (Test-Path $mon)) {
   $m = Get-Content $mon -Raw -Encoding UTF8 | ConvertFrom-Json
+  $changed = $false
   if ($m.usageWindowPolicy -and $m.usageWindowPolicy -ne 'rolling_60') {
-    Copy-Item $mon "$mon.backup-$stamp"
-    $m.usageWindowPolicy = 'rolling_60'
-    [IO.File]::WriteAllText($mon, ($m | ConvertTo-Json -Depth 6), $utf8)
+    $m.usageWindowPolicy = 'rolling_60'; $changed = $true
     Write-Host '      monitor.config.json 의 정시 마감 설정도 60분으로 바꿈'
+  }
+  # 예전 초기 화면 검사 위치가 남아 있으면 0.10.10 기본값(왼쪽 카드 3장)이 쓰이지 않는다.
+  if ($m.PSObject.Properties.Name -contains 'lobbyPixelPoints') {
+    $m.PSObject.Properties.Remove('lobbyPixelPoints'); $changed = $true
+    Write-Host '      monitor.config.json 의 예전 초기 화면 검사 위치 제거 (0.10.10 기본값 사용)'
+  }
+  if ($changed) {
+    Copy-Item $mon "$mon.backup-$stamp"
+    [IO.File]::WriteAllText($mon, ($m | ConvertTo-Json -Depth 6), $utf8)
   }
 }
 Get-Process | Where-Object { $_.ProcessName -in 'VISTA-Bay-Agent', 'VISTA Bay Agent' } | Stop-Process -Force -ErrorAction SilentlyContinue
