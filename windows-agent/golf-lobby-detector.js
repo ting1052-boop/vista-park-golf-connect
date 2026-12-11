@@ -3,17 +3,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
-// UD7 lobby (Songdo golf 7, 1280x800, 2026-12-09): the right side of the red/orange/yellow/green cards at
-// 70% height, clear of the white golfer silhouettes, plus the dark-blue background top right.
+// UD7 lobby (Songdo golf 7, 1280x800): the red/orange/yellow/green cards at 70% height, plus the dark-blue
+// background top right. A card is either lit (colour background, white golfer) or unlit (white background,
+// colour golfer) — golf 7 showed both (2026-12-09 lit, 2026-12-11 red/green unlit). So each card is scanned
+// across most of its width from its centre: the colour sits on the left when unlit and on the right when lit.
 // The fifth "이어하기" card is left out: it only lights up after a stroke round.
 const DEFAULT_POINTS = [
-  { x: 0.23, y: 0.7, rgb: [233, 50, 56] },
-  { x: 0.375, y: 0.7, rgb: [255, 124, 48] },
-  { x: 0.525, y: 0.7, rgb: [217, 162, 5] },
-  { x: 0.705, y: 0.7, rgb: [117, 192, 79] },
+  { x: 0.187, y: 0.7, rgb: [234, 50, 58] },
+  { x: 0.336, y: 0.7, rgb: [255, 124, 48] },
+  { x: 0.484, y: 0.7, rgb: [217, 162, 5] },
+  { x: 0.663, y: 0.7, rgb: [119, 192, 80] },
   { x: 34 / 37, y: 5 / 21, rgb: [20, 67, 125] }
 ];
-const DEFAULT_SPREAD = 0.015;
+// ±5% of the width = 9 samples about 16px apart across a 158px card (1280 wide).
+const DEFAULT_SPREAD = 0.05;
 // A point matches when any of its sampled pixels is within tolerance of the expected colour.
 function pointMatches(samples, rgb, limit) {
   return (Array.isArray(samples) ? samples : [samples]).some((color) => color && ["r", "g", "b"].every((channel, c) =>
