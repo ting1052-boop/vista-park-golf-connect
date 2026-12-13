@@ -32,7 +32,7 @@ const LOCAL_BAYS_CONFIG_PATH = path.join(ROOT, "bays.config.local.json");
 // account that logs in reads the same bay and token, so an install done under an
 // admin account still works for the bay's everyday account.
 const MACHINE_CONFIG_DIR = path.join(process.env.ProgramData || "C:\\ProgramData", "VISTA", "agent");
-const VERSION = "0.10.10";
+const VERSION = "0.10.11";
 
 if (process.env.VISTA_AGENT_OFFLINE === "1" && process.env.VISTA_AGENT_PROFILE_DIR) {
   app.setPath("userData", path.resolve(process.env.VISTA_AGENT_PROFILE_DIR));
@@ -1343,20 +1343,25 @@ async function startAgentLoop() {
       })
     : null;
   if (config.usageMonitoringProfile === "golf_input" && !config.standbyScreenEnabled) {
+    // Filled in below once the start-screen detector exists; until then input starts use as before.
+    let checkLobby = null;
     try {
       golfUsageMonitor = createGolfUsageMonitor({
         processNames: config.gameProcessNames,
         usageWindow: usageWindowMonitor,
-        getSystemIdleTime: () => powerMonitor.getSystemIdleTime()
+        getSystemIdleTime: () => powerMonitor.getSystemIdleTime(),
+        isLobby: () => (checkLobby ? checkLobby() : null)
       });
     } catch (error) {
       log("Golf usage observer unavailable", { error: error.message });
     }
     if (golfUsageMonitor && config.gameMonitoringEnabled) {
       try {
-        lobbyDetector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
+        const detector = createGolfLobbyDetector({ helperSourcePath: path.join(ROOT, "golf-lobby-snapshot.ps1"),
           userDataPath: USER_DATA, points: config.lobbyPixelPoints, tolerance: config.lobbyPixelTolerance,
           onDiagnostic: writeGameDiagnostic });
+        lobbyDetector = detector;
+        checkLobby = async () => (await detector.sample()).lobby;
         lobbyIdleMonitor = createGolfLobbyIdleMonitor({ usageWindow: usageWindowMonitor,
           sample: async () => {
             const result = await lobbyDetector.sample();

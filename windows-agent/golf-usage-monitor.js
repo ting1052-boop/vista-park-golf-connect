@@ -28,7 +28,13 @@ function resolveGolfUsageConfig(config) {
   };
 }
 
-function createGolfUsageMonitor({ durationMs = 60 * 60_000, getSystemIdleTime, now = Date.now, usageWindow = null }) {
+// Owner decision 2026-12-13: input alone does not start a session while UD7 shows its start screen
+// (staff or remote support touching the PC). Input is held for up to PENDING_MS; the session starts once
+// the screen leaves the start screen (the customer picked a card). If the screen check fails, start as before.
+const PENDING_MS = 2 * 60_000;
+
+function createGolfUsageMonitor({ durationMs = 60 * 60_000, getSystemIdleTime, now = Date.now, usageWindow = null,
+  isLobby = null }) {
   const windowMonitor = usageWindow || createUsageWindowMonitor({
     bayCode: "memory",
     durationMs,
@@ -36,11 +42,13 @@ function createGolfUsageMonitor({ durationMs = 60 * 60_000, getSystemIdleTime, n
     agentVersion: "test"
   });
   let previousInputMoment = null;
+  let pendingInput = null;
   return {
     async observe(gameRunning) {
       const time = now();
       if (gameRunning !== true) {
         previousInputMoment = null;
+        pendingInput = null;
         return windowMonitor.observe({ gameRunning, trigger: false, healthy: gameRunning === false, observedMs: time });
       }
       let idleSeconds;
@@ -51,15 +59,31 @@ function createGolfUsageMonitor({ durationMs = 60 * 60_000, getSystemIdleTime, n
       }
       const inputMoment = time - Math.floor(idleSeconds) * 1000;
       // Idle time is rounded to seconds; allow for that rounding between polls.
-      const targetInput = previousInputMoment !== null && inputMoment - previousInputMoment > 1500;
+      let targetInput = previousInputMoment !== null && inputMoment - previousInputMoment > 1500;
       previousInputMoment = inputMoment;
+      let lastInput = targetInput ? inputMoment : null;
+      if (isLobby && !windowMonitor.active()) {
+        if (targetInput) pendingInput = inputMoment;
+        if (pendingInput !== null && time - pendingInput > PENDING_MS) pendingInput = null;
+        if (pendingInput !== null) {
+          let lobby = null;
+          try { lobby = await isLobby(); } catch { lobby = null; }
+          if (lobby === true) {
+            targetInput = false; lastInput = null;
+          } else {
+            targetInput = true; lastInput = pendingInput; pendingInput = null;
+          }
+        }
+      } else {
+        pendingInput = null;
+      }
       return windowMonitor.observe({
         gameRunning,
         trigger: targetInput,
         healthy: true,
         source: "foreground_input",
         confidence: "medium",
-        lastInputAt: targetInput ? inputMoment : null,
+        lastInputAt: lastInput,
         observedMs: time
       });
     }
